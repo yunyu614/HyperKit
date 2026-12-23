@@ -30,8 +30,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -46,6 +50,7 @@ import com.hyperkit.module.data.Authorizer
 import com.hyperkit.module.install.InstallerActivity
 import com.hyperkit.module.install.UninstallerActivity
 import com.hyperkit.module.privileged.AuthorizerManager
+import com.hyperkit.module.privileged.DefaultInstallerLock
 import com.hyperkit.module.ui.components.HyperIcons
 import com.hyperkit.module.ui.components.PreferenceItem
 import com.hyperkit.module.ui.components.PreferenceSwitch
@@ -231,6 +236,8 @@ private fun HomeTab(
 ) {
     val context = LocalContext.current
     val st = App.instance.settings
+    val scope = rememberCoroutineScope()
+    var installerLocked by remember { mutableStateOf(DefaultInstallerLock.isLocked(context)) }
     val allReady = xposedActive && rootReady
 
     val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -289,10 +296,23 @@ private fun HomeTab(
             SettingGroup("核心功能（默认已启用常用项）") {
                 PreferenceSwitch(
                     title = "接管系统安装器",
-                    summary = "拦截系统安装弹窗，改用 HyperKit 极简安装器",
-                    checked = settings.xposedForceDefaultInstaller,
+                    summary = if (installerLocked) "已锁定为默认安装器（点击安装包即由 HyperKit 接管）" else "需 ROOT 权限，开启后立即生效（无需重启）",
+                    checked = installerLocked,
                 ) { v ->
-                    st.update(syncXposed = true) { it[booleanPreferencesKey("xposed_force_default_installer")] = v }
+                    scope.launch(Dispatchers.IO) {
+                        val r = if (v) DefaultInstallerLock.lock(context) else DefaultInstallerLock.unlock(context)
+                        val nowLocked = DefaultInstallerLock.isLocked(context)
+                        st.update(syncXposed = true) { it[booleanPreferencesKey("xposed_force_default_installer")] = nowLocked }
+                        withContext(Dispatchers.Main) {
+                            installerLocked = nowLocked
+                            val msg = when {
+                                v && nowLocked -> "已接管系统安装器，立即生效！"
+                                !v && !nowLocked -> "已恢复系统默认安装器"
+                                else -> "操作失败：${r.stderr.ifBlank { r.stdout }.take(120)}"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
                 HorizontalDivider()
                 PreferenceSwitch(
@@ -399,9 +419,7 @@ private fun SettingsTab(settings: AppSettings, navigate: (SubScreen) -> Unit) {
     val context = LocalContext.current
     var showScopes by remember { mutableStateOf(false) }
     val scopes = listOf(
-        "android" to "系统框架（必选：核心破解、安装接管、DRM）",
-        "com.miui.packageinstaller" to "HyperOS 系统安装器（必选：安装接管兜底）",
-        "com.android.packageinstaller" to "系统安装器（必选：AOSP 接管兜底）",
+        "android" to "系统框架（必选：核心破解、DRM 放行、会话增强）",
         "com.android.thememanager" to "主题壁纸（主题、字体、大图标）",
         "com.miui.personalassistant" to "智能助理 / 负一屏（小组件）",
         "com.miui.home" to "系统桌面（小组件自动下载）",

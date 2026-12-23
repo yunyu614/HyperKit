@@ -165,7 +165,7 @@ fun InstallerSettingsScreen(s: AppSettings) {
                     st.update { it[boolKey("ignore_battery_optimizations")] = v }
                     if (v) requestIgnoreBattery()
                 }
-                PreferenceSwitch("锁定为默认安装器（Dhizuku）", "需设备所有者权限；Xposed 接管请前往「模块 → 安装接管」", s.lockDefaultInstaller) { v ->
+                PreferenceSwitch("锁定为默认安装器（ROOT / Dhizuku）", "通过 IPackageManager 持久锁定默认安装器，立即生效", s.lockDefaultInstaller) { v ->
                     st.update { it[boolKey("lock_default_installer")] = v }
                     lockInstaller(v)
                 }
@@ -184,13 +184,17 @@ private fun requestIgnoreBattery() {
 
 private fun lockInstaller(lock: Boolean) {
     val ctx = App.instance
-    val r = if (lock) DefaultInstallerLock.lock(ctx) else DefaultInstallerLock.unlock(ctx)
-    val msg = if (lock) {
-        if (r.isSuccess) "锁定默认安装器成功" else "锁定失败：${r.stderr}${r.stdout}"
-    } else {
-        if (r.isSuccess) "已解除默认安装器锁定" else "解除失败：${r.stderr}"
-    }
-    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+    Thread {
+        val r = if (lock) DefaultInstallerLock.lock(ctx) else DefaultInstallerLock.unlock(ctx)
+        val msg = if (lock) {
+            if (r.isSuccess) "锁定默认安装器成功，立即生效" else "锁定失败：${r.stderr}${r.stdout}"
+        } else {
+            if (r.isSuccess) "已解除默认安装器锁定" else "解除失败：${r.stderr}"
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+        }
+    }.start()
 }
 
 // ---------------- 卸载器设置 ----------------

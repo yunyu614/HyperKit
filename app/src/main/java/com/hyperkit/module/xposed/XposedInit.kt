@@ -1,6 +1,7 @@
 package com.hyperkit.module.xposed
 
 import android.content.SharedPreferences
+import android.os.SystemClock
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XSharedPreferences
@@ -29,12 +30,14 @@ fun systemContext(): android.content.Context? = try {
 }
 
 /**
- * 读取模块端的开关（world-readable prefs，支持运行时热重载）。
- * 默认值与 Settings.kt 保持一致：三大类常用安全功能默认开启，高危项默认关闭。
+ * 读取模块端的开关（world-readable prefs，带节流热重载，避免高频 I/O 拖慢 system_server）。
  */
 object HookPrefs {
     const val MODULE_PKG = "com.hyperkit.module"
     private const val FILE = "xposed_prefs"
+
+    @Volatile
+    private var lastReloadMs = 0L
 
     private val xsp: XSharedPreferences? by lazy {
         try {
@@ -47,21 +50,17 @@ object HookPrefs {
     }
 
     private fun currentPrefs(): SharedPreferences {
-        val x = xsp
-        if (x != null) {
-            try {
+        val x = xsp ?: return EmptyPrefs
+        return try {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastReloadMs > 3000L) {
+                lastReloadMs = now
                 if (x.hasFileChanged()) x.reload()
-                if (x.file.canRead()) return x
-            } catch (_: Throwable) {
             }
+            if (x.file.canRead()) x else EmptyPrefs
+        } catch (_: Throwable) {
+            EmptyPrefs
         }
-        return fallback()
-    }
-
-    private fun fallback(): SharedPreferences = try {
-        systemContext()?.getSharedPreferences(FILE, 0) ?: EmptyPrefs
-    } catch (_: Throwable) {
-        EmptyPrefs
     }
 
     private object EmptyPrefs : SharedPreferences {
@@ -113,7 +112,7 @@ object HookPrefs {
     val tcSystemDrm get() = bool("tc_system_drm", true)
     val tcLargeIcon get() = bool("tc_large_icon_rights", true)
 
-    // 安装接管：默认开启
+    // 安装接管（会话自动批准与黑名单）
     val xposedForceInstaller get() = bool("xposed_force_default_installer", true)
     val xposedAutoApprove get() = bool("xposed_auto_approve_sessions", true)
     val autoApproveScopes: Set<String> get() = string("auto_approve_scopes").split(',').filter { it.isNotBlank() }.toSet()
@@ -128,23 +127,28 @@ inline fun hook(
     before: Boolean = false,
 ): XC_MethodHook.Unhook? {
     if (method == null) return null
-    return XposedBridge.hookMethod(method, object : XC_MethodHook() {
-        override fun beforeHookedMethod(param: MethodHookParam) {
-            if (before) try {
-                body(param)
-            } catch (t: Throwable) {
-                XLog.e("hook before ${method.name}", t)
+    return try {
+        XposedBridge.hookMethod(method, object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                if (before) try {
+                    body(param)
+                } catch (t: Throwable) {
+                    XLog.e("hook before ${method.name}", t)
+                }
             }
-        }
 
-        override fun afterHookedMethod(param: MethodHookParam) {
-            if (!before) try {
-                body(param)
-            } catch (t: Throwable) {
-                XLog.e("hook after ${method.name}", t)
+            override fun afterHookedMethod(param: MethodHookParam) {
+                if (!before) try {
+                    body(param)
+                } catch (t: Throwable) {
+                    XLog.e("hook after ${method.name}", t)
+                }
             }
-        }
-    })
+        })
+    } catch (t: Throwable) {
+        XLog.e("hookMethod failed: ${method.name}", t)
+        null
+    }
 }
 
 inline fun hookAll(
@@ -154,7 +158,11 @@ inline fun hookAll(
     crossinline body: (XC_MethodHook.MethodHookParam) -> Unit,
 ): Int {
     if (cls == null) return 0
-    val methods = cls.declaredMethods.filter { it.name == name }
+    val methods = try {
+        cls.declaredMethods.filter { it.name == name }
+    } catch (_: Throwable) {
+        return 0
+    }
     methods.forEach { hook(it, body, before = before) }
     return methods.size
 }
@@ -204,10 +212,6 @@ class XposedInit : IXposedHookLoadPackage {
             "com.android.thememanager" -> ThemeCrackHooks.applyThemeStore(lpparam)
             "com.miui.personalassistant" -> ThemeCrackHooks.applyPersonalAssistant(lpparam)
             "com.miui.home" -> ThemeCrackHooks.applyLauncher(lpparam)
-            "com.miui.packageinstaller",
-            "com.android.packageinstaller",
-            "com.google.android.packageinstaller",
-            -> InstallerXposedHooks.applySystemInstallerRedirect(lpparam)
         }
     }
 }

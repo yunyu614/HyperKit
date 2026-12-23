@@ -20,7 +20,6 @@ object CorePatchHooks {
         safely("ApkSigningBlockUtilsHook") { hookApkSigningBlockUtils() }
         safely("SigningDetailsHook") { hookSigningDetails() }
         safely("StrictJarVerifierHook") { hookStrictJarVerifier() }
-        safely("MessageDigestHook") { hookMessageDigest() }
         safely("ScanPackageUtilsHook") { hookScanPackageUtils() }
         safely("KeySetManagerServiceHook") { hookKeySetManagerService() }
         safely("SharedUserSettingHook") { hookSharedUserSetting() }

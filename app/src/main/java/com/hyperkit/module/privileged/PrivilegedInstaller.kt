@@ -371,10 +371,22 @@ class SessionInstaller(private val context: Context) {
     }
 }
 
-/** 锁定/清除默认安装器（Dhizuku 设备所有者身份） */
+/** 锁定/清除默认安装器（优先使用 ROOT app_process 调用 IPackageManager，与 InstallerX-Revived 同原理；备选 Dhizuku） */
 object DefaultInstallerLock {
+    private const val INSTALLER_CLS = "com.hyperkit.module.install.InstallerActivity"
+    private const val LOCK_MAIN_CLS = "com.hyperkit.module.privileged.RootInstallerLockMain"
+
     fun installerIntent(context: Context): Intent = Intent("android.content.pm.action.CONFIRM_INSTALL")
-        .setClassName(context.packageName, "com.hyperkit.module.install.InstallerActivity")
+        .setClassName(context.packageName, INSTALLER_CLS)
+
+    private fun runViaRoot(context: Context, enable: Boolean): ShellResult {
+        val apkPath = context.applicationInfo.sourceDir
+        val userId = android.os.Process.myUid() / 100000
+        val action = if (enable) "lock" else "unlock"
+        val escapedApk = apkPath.replace("'", "'\\''")
+        val cmd = "CLASSPATH='$escapedApk' app_process /system/bin $LOCK_MAIN_CLS $action '${context.packageName}' '$INSTALLER_CLS' $userId"
+        return RootShell().exec(cmd, timeoutMs = 20_000)
+    }
 
     private fun systemService(name: String): IBinder? = try {
         Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, name) as? IBinder
@@ -389,10 +401,16 @@ object DefaultInstallerLock {
     }.getOrNull()
 
     fun lock(context: Context): ShellResult {
+        if (AuthorizerManager.isRootAvailable()) {
+            val r = runViaRoot(context, enable = true)
+            if (r.isSuccess) return r
+            // 若 ROOT 失败且 Dhizuku 可用则回退
+            if (!AuthorizerManager.isDhizukuAvailable(context)) return r
+        }
         return try {
             val clazz = Class.forName("com.rosan.dhizuku.api.Dhizuku")
             if (!(clazz.getMethod("init", Context::class.java).invoke(null, context) as Boolean)) {
-                return ShellResult(-3, "", "Dhizuku 未就绪")
+                return ShellResult(-3, "", "需要 ROOT 权限或 Dhizuku 设备所有者权限")
             }
             val owner = clazz.getMethod("getOwnerComponent", Context::class.java).invoke(null, context) as ComponentName
             val binder = clazz.getMethod("binderWrapper", IBinder::class.java).invoke(null, systemService("device_policy")) as IBinder
@@ -418,10 +436,15 @@ object DefaultInstallerLock {
     }
 
     fun unlock(context: Context): ShellResult {
+        if (AuthorizerManager.isRootAvailable()) {
+            val r = runViaRoot(context, enable = false)
+            if (r.isSuccess) return r
+            if (!AuthorizerManager.isDhizukuAvailable(context)) return r
+        }
         return try {
             val clazz = Class.forName("com.rosan.dhizuku.api.Dhizuku")
             if (!(clazz.getMethod("init", Context::class.java).invoke(null, context) as Boolean)) {
-                return ShellResult(-3, "", "Dhizuku 未就绪")
+                return ShellResult(-3, "", "需要 ROOT 权限或 Dhizuku 设备所有者权限")
             }
             val owner = clazz.getMethod("getOwnerComponent", Context::class.java).invoke(null, context) as ComponentName
             val binder = clazz.getMethod("binderWrapper", IBinder::class.java).invoke(null, systemService("device_policy")) as IBinder
@@ -435,9 +458,10 @@ object DefaultInstallerLock {
 
     fun isLocked(context: Context): Boolean = try {
         val resolved = context.packageManager.resolveActivity(
-            Intent(Intent.ACTION_INSTALL_PACKAGE)
-                .setDataAndType(Uri.parse("content://x/x.apk"), "application/vnd.android.package-archive"),
-            0,
+            Intent(Intent.ACTION_VIEW)
+                .addCategory(Intent.CATEGORY_DEFAULT)
+                .setDataAndType(Uri.parse("content://storage/emulated/0/test.apk"), "application/vnd.android.package-archive"),
+            PackageManager.MATCH_DEFAULT_ONLY,
         )
         resolved?.activityInfo?.packageName == context.packageName
     } catch (_: Exception) {
