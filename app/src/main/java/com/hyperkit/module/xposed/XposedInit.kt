@@ -33,7 +33,7 @@ fun systemContext(): android.content.Context? = try {
  * 读取模块端的开关（world-readable prefs，带节流热重载，避免高频 I/O 拖慢 system_server）。
  */
 object HookPrefs {
-    const val MODULE_PKG = "com.hyperkit.module"
+    const val MODULE_PKG = "io.github.yunyu614.hyperkit"
     private const val FILE = "xposed_prefs"
 
     @Volatile

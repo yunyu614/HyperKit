@@ -10,11 +10,11 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.hyperkit.module"
+        applicationId = "io.github.yunyu614.hyperkit"
         minSdk = 27
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.2.4"
+        versionCode = 8
+        versionName = "1.2.5"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
