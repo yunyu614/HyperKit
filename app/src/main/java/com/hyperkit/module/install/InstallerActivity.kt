@@ -102,7 +102,6 @@ class InstallerActivity : androidx.activity.ComponentActivity() {
             HyperKitTheme(settings) {
                 WindowDialog(
                     show = true,
-                    title = getString(R.string.app_name),
                     onDismissRequest = {
                         if (state.value !is InstallUiState.Installing) {
                             toastCancel()
@@ -581,186 +580,166 @@ private fun ReadyView(
     val perms = remember(base) { permissionLabels(info) }
     val xposed = remember(base) { ApkAnalyser.xposedModuleInfo(info) }
 
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-        // 头部：图标 + 名称 + 包名 + 状态标签
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val icon: Drawable? = ApkAnalyser.loadIcon(info) ?: base.packageName?.let { ApkAnalyser.loadInstalledIcon(it) }
-            AppIcon(icon, size = 54.dp, onClick = if (settings.tapIconToShare) ({ actions.share() }) else null)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(label, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                Text(base.packageName ?: "?", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+    val oldCode = installed?.let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong() }
+    val relation = when {
+        installed == null -> "新安装"
+        base.longVersionCode > (oldCode ?: 0L) -> "升级"
+        base.longVersionCode < (oldCode ?: 0L) -> "降级"
+        else -> "相同"
+    }
+    val primaryActionText = when (relation) {
+        "相同" -> "重新安装"
+        "升级" -> "更新"
+        "降级" -> "降级安装"
+        else -> "安装"
+    }
+    var showDetails by remember { mutableStateOf(settings.expandTemporarySettings || state.result.entries.size > 1) }
+
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(6.dp))
+        // 居中大图标
+        val icon: Drawable? = ApkAnalyser.loadIcon(info) ?: base.packageName?.let { ApkAnalyser.loadInstalledIcon(it) }
+        AppIcon(icon, size = 64.dp, onClick = if (settings.tapIconToShare) ({ actions.share() }) else null)
+        Spacer(Modifier.height(12.dp))
+
+        // 应用名称 + Xposed 徽章
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, style = MiuixTheme.textStyles.title2, fontWeight = FontWeight.SemiBold, maxLines = 2)
+            if (settings.detectXposedModule && xposed != null) {
+                StatusPill("Xposed", positive = true)
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
 
-        // 版本对比
+        // 包名 & 版本
+        Text(
+            "包名：${base.packageName ?: "?"}",
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        Spacer(Modifier.height(2.dp))
         val newVer = "${base.versionName ?: "?"} (${base.longVersionCode})"
-        if (installed != null) {
-            val oldCode = if (Build.VERSION.SDK_INT >= 28) installed.longVersionCode else installed.versionCode.toLong()
-            val oldVer = "${installed.versionName ?: "?"} ($oldCode)"
-            val relation = when {
-                base.longVersionCode > oldCode -> "升级"
-                base.longVersionCode < oldCode -> "降级"
-                else -> "同版本"
-            }
-            if (!(settings.hideIdenticalComparisons && relation == "同版本")) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusPill(relation, positive = relation == "升级")
-                    if (settings.versionCompareSingleLine) {
-                        Text("$oldVer → $newVer", style = MiuixTheme.textStyles.footnote1)
-                    }
-                }
-                if (!settings.versionCompareSingleLine) {
-                    Spacer(Modifier.height(4.dp))
-                    Text("当前：$oldVer", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    Text("安装：$newVer", style = MiuixTheme.textStyles.footnote1)
-                }
-            }
-            if (relation == "降级") {
-                Spacer(Modifier.height(4.dp))
-                WarningCallout("这是一个降级操作，请开启「允许降级安装」或核心破解的降级开关")
-            }
+        val verText = if (installed != null && relation != "相同") {
+            "版本：${installed.versionName ?: "?"} ($oldCode) → $newVer"
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusPill("新安装", positive = true)
-                Text(newVer, style = MiuixTheme.textStyles.footnote1)
-            }
+            "版本：$newVer"
         }
+        Text(verText, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
 
-        // SDK / 大小
-        val sdkLine = buildString {
-            if (state.profile.displaySdk) {
-                append("目标 SDK ").append(info?.applicationInfo?.targetSdkVersion ?: "?")
-                append(if (settings.sdkCompareMultiLine) "\n" else " · ")
-                append("最低 SDK ").append(info?.applicationInfo?.minSdkVersion ?: "?")
-            }
-            if (state.profile.displaySize) {
-                if (isNotEmpty()) append("\n")
-                append("大小 ").append(formatSize(state.selected.sumOf { it.sizeBytes }))
-            }
-        }
-        if (sdkLine.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(sdkLine, style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        }
-        if (settings.showApkPath) Text("路径：${base.file.absolutePath}", style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        if (settings.showInstallInitiator && state.initiator != null) Text("发起方：${state.initiator}", style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        Spacer(Modifier.height(10.dp))
+        // 状态胶囊（相同 / 升级 / 降级 / 新安装）
+        StatusPill(
+            text = relation,
+            positive = relation == "升级" || relation == "新安装",
+            neutral = relation == "相同",
+        )
 
-        // 架构提示
-        val primaryAbi = info?.applicationInfo?.let { ai ->
-            runCatching { android.content.pm.ApplicationInfo::class.java.getDeclaredField("primaryCpuAbi").apply { isAccessible = true }.get(ai) as? String }.getOrNull()
+        // 必要警告（仅异常时显示，保持弹窗干净）
+        if (relation == "降级") {
+            Spacer(Modifier.height(8.dp))
+            WarningCallout("降级安装：需要核心破解或勾选允许降级")
         }
-        val deviceAbis = Build.SUPPORTED_ABIS.toList()
-        if (primaryAbi != null && deviceAbis.isNotEmpty() && primaryAbi !in deviceAbis) {
-            WarningCallout("应用架构（$primaryAbi）与本机（${deviceAbis.joinToString()}）不匹配")
-        }
-
-        // 签名状态
         val showSig = (comparison != SignatureComparison.MATCH && comparison != SignatureComparison.NEW_INSTALL) || settings.showSignatureInfoOnMatch
         if (settings.checkAppSignature && showSig) {
             Spacer(Modifier.height(6.dp))
             when (comparison) {
-                SignatureComparison.MATCH -> WarningCallout("签名一致：与已安装应用使用相同签名", tone = "good")
-                SignatureComparison.NEW_INSTALL -> Text("新安装：未检测到同包名已装应用", style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                SignatureComparison.ROTATION -> WarningCallout("签名轮换兼容：证书在已安装应用的签名谱系中", tone = "good")
-                SignatureComparison.MISMATCH -> WarningCallout("签名不一致！继续安装可能失败或需要核心破解", tone = "bad")
+                SignatureComparison.MATCH -> WarningCallout("签名一致", tone = "good")
+                SignatureComparison.ROTATION -> WarningCallout("签名轮换兼容", tone = "good")
+                SignatureComparison.MISMATCH -> WarningCallout("签名不一致！需要核心破解或卸载重装", tone = "bad")
                 SignatureComparison.UNKNOWN -> WarningCallout("无法验证应用签名")
+                else -> {}
             }
             sigBlockMsg?.let { WarningCallout(it, tone = "bad") }
-            if (settings.showSignatureDetails) {
-                Text("算法：${base.signatureSchemes.joinToString().ifBlank { "—" }}", style = MiuixTheme.textStyles.footnote2)
-                Text("证书：${base.signerSubjects.firstOrNull() ?: "—"}", style = MiuixTheme.textStyles.footnote2, maxLines = 2)
-                Text("SHA-256：${base.certDigests.firstOrNull()?.take(32) ?: "—"}…", style = MiuixTheme.textStyles.footnote2)
-            }
             if (settings.checkSplitPackageSignatures && state.result.entries.size > 1) {
                 val mismatch = ApkAnalyser.splitsMatch(state.result.entries)
                 if (mismatch.isNotEmpty()) WarningCallout("分包签名不一致：${mismatch.joinToString { it.splitName ?: it.displayName }}", tone = "bad")
             }
         }
 
-        // Xposed 模块信息
-        if (settings.detectXposedModule && xposed != null) {
-            Spacer(Modifier.height(6.dp))
-            WarningCallout(
-                "Xposed 模块 · 最低 API ${xposed["minVersion"]}" +
-                    ((xposed["description"] as? String)?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: ""),
-                tone = "good",
-            )
-        }
-
-        // 权限列表
-        if (perms.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            var expanded by remember { mutableStateOf(false) }
-            BasicComponent(
-                title = "权限列表（${perms.size}）",
-                summary = if (expanded) "点击收起" else perms.take(3).joinToString { it.second } + if (perms.size > 3) " …" else "",
-                onClick = { expanded = !expanded },
-            )
-            if (expanded) {
-                perms.forEach { Text("• ${it.second}", style = MiuixTheme.textStyles.footnote1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp)) }
+        // 折叠的高级信息与选项（默认收起，保持极简）
+        if (showDetails) {
+            Spacer(Modifier.height(10.dp))
+            Column(Modifier.fillMaxWidth()) {
+                val sdkLine = buildString {
+                    if (state.profile.displaySdk) {
+                        append("目标 SDK ").append(info?.applicationInfo?.targetSdkVersion ?: "?")
+                        append(" · 最低 SDK ").append(info?.applicationInfo?.minSdkVersion ?: "?")
+                    }
+                    if (state.profile.displaySize) {
+                        if (isNotEmpty()) append(" · ")
+                        append(formatSize(state.selected.sumOf { it.sizeBytes }))
+                    }
+                }
+                if (sdkLine.isNotBlank()) {
+                    Text(sdkLine, style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
+                if (settings.showApkPath) Text("路径：${base.file.absolutePath}", style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                if (settings.showInstallInitiator && state.initiator != null) Text("发起方：${state.initiator}", style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                if (settings.showSignatureDetails) {
+                    Text("SHA-256：${base.certDigests.firstOrNull()?.take(32) ?: "—"}…", style = MiuixTheme.textStyles.footnote2)
+                }
+                if (state.result.entries.size > 1) {
+                    Spacer(Modifier.height(6.dp))
+                    SmallTitle(text = "分包选择（${state.selected.size}/${state.result.entries.size}）")
+                    state.result.entries.forEach { e ->
+                        val checked = e in state.selected
+                        BasicComponent(
+                            title = (e.splitName ?: e.displayName) + if (e.isBase) "（主包）" else "",
+                            summary = formatSize(e.sizeBytes),
+                            endActions = { Switch(checked = checked, onCheckedChange = { actions.toggleSelect(e) }) },
+                            onClick = { actions.toggleSelect(e) },
+                        )
+                    }
+                }
+                if (perms.isNotEmpty()) {
+                    var permsExpanded by remember { mutableStateOf(false) }
+                    BasicComponent(
+                        title = "权限列表（${perms.size}）",
+                        summary = if (permsExpanded) "点击收起" else perms.take(3).joinToString { it.second },
+                        onClick = { permsExpanded = !permsExpanded },
+                    )
+                    if (permsExpanded) {
+                        perms.forEach { Text("• ${it.second}", style = MiuixTheme.textStyles.footnote2, modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp)) }
+                    }
+                }
+                PreferenceSwitch("允许降级安装", null, overrides["allow_downgrade"] ?: state.profile.allowDowngrade) { onOverride("allow_downgrade", it) }
+                PreferenceSwitch("允许测试包", null, overrides["allow_test"] ?: state.profile.allowTestOnly) { onOverride("allow_test", it) }
+                PreferenceSwitch("绕过低目标 SDK 限制", null, overrides["bypass_low_target_sdk"] ?: state.profile.bypassLowTargetSdk) { onOverride("bypass_low_target_sdk", it) }
+                PreferenceSwitch("为所有用户安装", null, overrides["for_all_users"] ?: state.profile.forAllUser) { onOverride("for_all_users", it) }
+                if (installed != null) {
+                    BasicComponent(title = "卸载后重新安装", summary = "不保留数据", onClick = { actions.uninstallFirst(false) })
+                    BasicComponent(title = "保留数据卸载后重试", onClick = { actions.uninstallFirst(true) })
+                }
+                BasicComponent(title = "转入后台安装", summary = "通过通知栏执行", onClick = { actions.backgroundService() })
             }
         }
 
-        // 多 APK / 分包选择
-        if (state.result.entries.size > 1) {
-            Spacer(Modifier.height(6.dp))
-            SmallTitle(text = "选择要安装的分包（${state.selected.size}/${state.result.entries.size}）")
-            state.result.entries.forEach { e ->
-                val checked = e in state.selected
-                BasicComponent(
-                    title = (e.splitName ?: e.displayName) + if (e.isBase) "（主包）" else "",
-                    summary = "${e.versionName ?: ""} · ${formatSize(e.sizeBytes)}",
-                    endActions = { Switch(checked = checked, onCheckedChange = { actions.toggleSelect(e) }) },
-                    onClick = { actions.toggleSelect(e) },
-                )
-            }
+        Spacer(Modifier.height(18.dp))
+        // 堆叠式主按钮 + 取消按钮（复刻截图极简风格）
+        val canInstall = state.selected.isNotEmpty() && state.result.baseEntries.size <= 1 && sigBlockMsg == null
+        Button(
+            onClick = { actions.install(false) },
+            enabled = canInstall,
+            colors = ButtonDefaults.buttonColorsPrimary(),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(primaryActionText, color = MiuixTheme.colorScheme.onPrimary)
         }
-
-        // 临时安装选项
+        Spacer(Modifier.height(10.dp))
+        TextButton(
+            text = "取消",
+            onClick = actions.cancel,
+            modifier = Modifier.fillMaxWidth(),
+        )
         Spacer(Modifier.height(4.dp))
-        var showOptions by remember { mutableStateOf(settings.expandTemporarySettings) }
-        BasicComponent(title = "临时安装选项", summary = if (showOptions) "点击收起" else "多用户、降级、测试包、ADB 标记等", onClick = { showOptions = !showOptions })
-        if (showOptions) {
-            PreferenceSwitch("为所有用户安装", null, overrides["for_all_users"] ?: state.profile.forAllUser) { onOverride("for_all_users", it) }
-            PreferenceSwitch("允许降级安装", null, overrides["allow_downgrade"] ?: state.profile.allowDowngrade) { onOverride("allow_downgrade", it) }
-            PreferenceSwitch("允许测试包", null, overrides["allow_test"] ?: state.profile.allowTestOnly) { onOverride("allow_test", it) }
-            PreferenceSwitch("绕过低目标 SDK 限制", null, overrides["bypass_low_target_sdk"] ?: state.profile.bypassLowTargetSdk) { onOverride("bypass_low_target_sdk", it) }
-            PreferenceSwitch("来自 ADB 的安装请求", null, overrides["from_adb"] ?: false) { onOverride("from_adb", it) }
-            PreferenceSwitch("停用安装验证", null, overrides["disable_verification"] ?: settings.disableAdbInstallVerify) { onOverride("disable_verification", it) }
-            PreferenceSwitch("试运行", "仅验证不实际安装", overrides["dry_run"] ?: false) { onOverride("dry_run", it) }
-        }
-
-        // 扩展菜单
-        if (settings.showExtendedMenu) {
-            Spacer(Modifier.height(4.dp))
-            SmallTitle(text = "更多操作")
-            if (installed != null) {
-                BasicComponent(title = "打开应用设置", onClick = { actions.openSettings(base.packageName ?: "") })
-                BasicComponent(title = "卸载后重新安装", summary = "不保留数据", onClick = { actions.uninstallFirst(false) })
-                BasicComponent(title = "保留数据卸载后重试", onClick = { actions.uninstallFirst(true) })
-            }
-            BasicComponent(title = "分享安装包", onClick = { actions.share() })
-            if (xposed != null) BasicComponent(title = "打开 LSPosed", onClick = { actions.openLsposed() })
-            BasicComponent(title = "转入后台安装", summary = "通过通知栏执行", onClick = { actions.backgroundService() })
-        }
-
-        Spacer(Modifier.height(14.dp))
-        HorizontalDivider()
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TextButton(text = "取消", onClick = actions.cancel, modifier = Modifier.weight(1f))
-            val canInstall = state.selected.isNotEmpty() && state.result.baseEntries.size <= 1 && sigBlockMsg == null
-            Button(
-                onClick = { actions.install(false) },
-                enabled = canInstall,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(if (installed != null) "更新" else "安装", color = MiuixTheme.colorScheme.onPrimary)
-            }
-        }
+        TextButton(
+            text = if (showDetails) "收起选项" else "展开详情与选项",
+            onClick = { showDetails = !showDetails },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

@@ -108,8 +108,10 @@ class HyperKitUnitTest {
 
     @Test
     fun countsAndBackupValidation_workCorrectly() {
-        assertEquals(0, CorePatchSettings().activeCount)
-        assertEquals(3, CorePatchSettings(downgrade = true, bypassDigest = true, bypassMinSdk = true).activeCount)
+        assertEquals(5, CorePatchSettings().activeCount)
+        assertEquals(0, CorePatchSettings().dangerActiveCount)
+        assertEquals(6, CorePatchSettings(bypassVerification = true).activeCount)
+        assertEquals(1, CorePatchSettings(bypassVerification = true).dangerActiveCount)
         assertEquals(5, ThemeCrackSettings(enabled = true).activeSubCount)
         assertEquals(0, ThemeCrackSettings(enabled = false).activeSubCount)
 

@@ -28,7 +28,10 @@ fun systemContext(): android.content.Context? = try {
     null
 }
 
-/** 读取模块端的开关（world-readable prefs，支持运行时热重载） */
+/**
+ * 读取模块端的开关（world-readable prefs，支持运行时热重载）。
+ * 默认值与 Settings.kt 保持一致：三大类常用安全功能默认开启，高危项默认关闭。
+ */
 object HookPrefs {
     const val MODULE_PKG = "com.hyperkit.module"
     private const val FILE = "xposed_prefs"
@@ -87,20 +90,22 @@ object HookPrefs {
         def
     }
 
-    val cpDowngrade get() = bool("cp_downgrade")
-    val cpBypassMinSdk get() = bool("cp_bypass_min_sdk")
-    val cpBypassVerification get() = bool("cp_bypass_verification")
-    val cpBypassArsc get() = bool("cp_bypass_resource_arsc_restrictions")
-    val cpBypassDigest get() = bool("cp_bypass_digest")
-    val cpBypassExactSigMatch get() = bool("cp_bypass_exact_sig_match")
-    val cpUsePreviousSignatures get() = bool("cp_use_previous_signatures")
-    val cpAllowHiddenApis get() = bool("cp_allow_hidden_apis_for_system_apps")
-    val cpBypassSharedUser get() = bool("cp_bypass_shared_user")
-    val cpDisableVerificationAgent get() = bool("cp_disable_verification_agent")
-    val cpDisableDeveloperVerification get() = bool("cp_disable_developer_verification")
-    val cpDisableHyperosAdb get() = bool("cp_disable_hyperos_adb_install_restrictions")
-    val cpBypassBlock get() = bool("cp_bypass_block")
+    // 核心破解：常用安全项默认开启，高危项默认关闭
+    val cpDowngrade get() = bool("cp_downgrade", true)
+    val cpBypassMinSdk get() = bool("cp_bypass_min_sdk", true)
+    val cpBypassVerification get() = bool("cp_bypass_verification", false)
+    val cpBypassArsc get() = bool("cp_bypass_resource_arsc_restrictions", false)
+    val cpBypassDigest get() = bool("cp_bypass_digest", true)
+    val cpBypassExactSigMatch get() = bool("cp_bypass_exact_sig_match", false)
+    val cpUsePreviousSignatures get() = bool("cp_use_previous_signatures", false)
+    val cpAllowHiddenApis get() = bool("cp_allow_hidden_apis_for_system_apps", false)
+    val cpBypassSharedUser get() = bool("cp_bypass_shared_user", false)
+    val cpDisableVerificationAgent get() = bool("cp_disable_verification_agent", true)
+    val cpDisableDeveloperVerification get() = bool("cp_disable_developer_verification", false)
+    val cpDisableHyperosAdb get() = bool("cp_disable_hyperos_adb_install_restrictions", true)
+    val cpBypassBlock get() = bool("cp_bypass_block", false)
 
+    // 主题破解：默认全开
     val tcEnabled get() = bool("tc_enabled", true)
     val tcThemeStore get() = bool("tc_theme_store", true)
     val tcPersonalAssistant get() = bool("tc_personal_assistant", true)
@@ -108,6 +113,7 @@ object HookPrefs {
     val tcSystemDrm get() = bool("tc_system_drm", true)
     val tcLargeIcon get() = bool("tc_large_icon_rights", true)
 
+    // 安装接管：默认开启
     val xposedForceInstaller get() = bool("xposed_force_default_installer", true)
     val xposedAutoApprove get() = bool("xposed_auto_approve_sessions", true)
     val autoApproveScopes: Set<String> get() = string("auto_approve_scopes").split(',').filter { it.isNotBlank() }.toSet()
@@ -198,6 +204,10 @@ class XposedInit : IXposedHookLoadPackage {
             "com.android.thememanager" -> ThemeCrackHooks.applyThemeStore(lpparam)
             "com.miui.personalassistant" -> ThemeCrackHooks.applyPersonalAssistant(lpparam)
             "com.miui.home" -> ThemeCrackHooks.applyLauncher(lpparam)
+            "com.miui.packageinstaller",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            -> InstallerXposedHooks.applySystemInstallerRedirect(lpparam)
         }
     }
 }

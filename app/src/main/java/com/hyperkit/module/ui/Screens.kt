@@ -634,11 +634,13 @@ fun ProfileEditScreen(settings: AppSettings, onBack: () -> Unit) {
     }
 }
 
-// ---------------- 核心破解 ----------------
+// ---------------- 核心破解（常用项前置，高危项折叠并特殊标注） ----------------
 @Composable
 fun CorePatchScreen(settings: AppSettings, xposedActive: Boolean) {
     val cp = settings.corePatch
     val st = App.instance.settings
+    var showDanger by remember { mutableStateOf(cp.dangerActiveCount > 0) }
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             SectionCard {
@@ -647,7 +649,7 @@ fun CorePatchScreen(settings: AppSettings, xposedActive: Boolean) {
                         Text("核心破解 N（CorePatch）", style = MiuixTheme.textStyles.title4, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "作用于系统框架 android，支持运行时热重载，修改开关后立即生效。",
+                            "需在 LSPosed 勾选「系统框架 android」。常用项默认已开启，修改立即生效。",
                             style = MiuixTheme.textStyles.footnote1,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
@@ -656,40 +658,61 @@ fun CorePatchScreen(settings: AppSettings, xposedActive: Boolean) {
                 }
                 if (!xposedActive) {
                     Spacer(Modifier.height(8.dp))
-                    WarningCallout("Xposed 未激活，以下开关当前不会生效")
+                    WarningCallout("LSPosed 未激活，核心破解当前不会生效")
                 }
-                if (cp.activeCount > 0) {
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(text = "重置全部开关", onClick = { st.saveCorePatch(CorePatchSettings()) })
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(text = "恢复推荐默认", onClick = { st.saveCorePatch(CorePatchSettings()) })
+                    TextButton(
+                        text = "全部关闭",
+                        onClick = {
+                            st.saveCorePatch(
+                                CorePatchSettings(
+                                    downgrade = false, bypassMinSdk = false, bypassDigest = false,
+                                    disableVerificationAgent = false, disableHyperosAdbInstallRestrictions = false,
+                                ),
+                            )
+                        },
+                    )
                 }
             }
         }
         item {
-            SettingGroup("版本与包格式") {
-                PreferenceSwitch("允许降级安装应用", "允许直接覆盖安装旧版本", cp.downgrade) { st.saveCorePatch(cp.copy(downgrade = it)) }
+            SettingGroup("常用功能（推荐保持开启）") {
+                PreferenceSwitch("允许降级安装应用", "直接覆盖安装旧版本应用", cp.downgrade) { st.saveCorePatch(cp.copy(downgrade = it)) }
+                PreferenceSwitch("禁用 APK 签名验证", "允许不同签名直接覆盖安装（不校验旧签名）", cp.bypassDigest) { st.saveCorePatch(cp.copy(bypassDigest = it)) }
                 PreferenceSwitch("绕过最低 SDK 版本限制", "允许安装 minSdk 高于当前系统的 APK", cp.bypassMinSdk) { st.saveCorePatch(cp.copy(bypassMinSdk = it)) }
-                PreferenceSwitch("绕过 resources.arsc 对齐限制", "允许未 4 字节对齐或已压缩的 arsc", cp.bypassResourceArscRestrictions) { st.saveCorePatch(cp.copy(bypassResourceArscRestrictions = it)) }
-            }
-        }
-        item {
-            SettingGroup("签名绕过") {
-                PreferenceSwitch("禁用软件包管理器签名验证", "允许安装被修改/篡改的 APK", cp.bypassVerification) { st.saveCorePatch(cp.copy(bypassVerification = it)) }
-                PreferenceSwitch("禁用 APK 签名验证", "允许不同签名直接覆盖安装", cp.bypassDigest) { st.saveCorePatch(cp.copy(bypassDigest = it)) }
-                PreferenceSwitch("禁用唯一签名匹配", "允许分包使用不同签名", cp.bypassExactSigMatch) { st.saveCorePatch(cp.copy(bypassExactSigMatch = it)) }
-                PreferenceSwitch("绕过共享用户签名验证", "需配合「禁用 APK 签名验证」使用", cp.bypassSharedUser) { st.saveCorePatch(cp.copy(bypassSharedUser = it)) }
-                PreferenceSwitch("安装时始终使用已装 APP 签名", "高风险选项，仅在必要时启用", cp.usePreviousSignatures) { st.saveCorePatch(cp.copy(usePreviousSignatures = it)) }
-                if (cp.usePreviousSignatures) {
-                    WarningCallout("警告：任何安装包均可覆盖已装应用，请谨慎安装未知来源 APK！", tone = "bad", modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                }
-            }
-        }
-        item {
-            SettingGroup("系统验证与 OEM 限制") {
-                PreferenceSwitch("允许系统应用使用隐藏 API", "放行非平台签名系统应用的隐藏 API 调用", cp.allowHiddenApisForSystemApps) { st.saveCorePatch(cp.copy(allowHiddenApisForSystemApps = it)) }
                 PreferenceSwitch("禁用安装包验证代理", "跳过 Play Protect 等安装验证服务", cp.disableVerificationAgent) { st.saveCorePatch(cp.copy(disableVerificationAgent = it)) }
+                PreferenceSwitch("禁用 HyperOS ADB 安装限制", "跳过 HyperOS 对 ADB / Shell 安装的拦截", cp.disableHyperosAdbInstallRestrictions) { st.saveCorePatch(cp.copy(disableHyperosAdbInstallRestrictions = it)) }
+            }
+        }
+        item {
+            SettingGroup("兼容性选项（按需开启）") {
+                PreferenceSwitch("绕过 resources.arsc 对齐限制", "允许安装未 4 字节对齐的旧 APK", cp.bypassResourceArscRestrictions) { st.saveCorePatch(cp.copy(bypassResourceArscRestrictions = it)) }
                 PreferenceSwitch("禁用 Android 开发者验证", "Android 15+ 跳过开发者身份校验", cp.disableDeveloperVerification) { st.saveCorePatch(cp.copy(disableDeveloperVerification = it)) }
-                PreferenceSwitch("禁用 HyperOS ADB 安装限制", "跳过 HyperOS 对 ADB/Shell 安装的拦截", cp.disableHyperosAdbInstallRestrictions) { st.saveCorePatch(cp.copy(disableHyperosAdbInstallRestrictions = it)) }
                 PreferenceSwitch("绕过设备安装黑名单", "绕过 Nothing Phone 等 OEM 黑名单", cp.bypassBlock) { st.saveCorePatch(cp.copy(bypassBlock = it)) }
+            }
+        }
+        item {
+            SettingGroup("⚠️ 高危签名选项（默认收纳 · 谨慎开启）") {
+                PreferenceItem(
+                    title = if (showDanger) "收起高危选项" else "展开高危选项（${cp.dangerActiveCount}/5 已开启）",
+                    summary = "降低系统安全校验级别，非必要请勿开启",
+                    endActions = { StatusPill("高风险", positive = false) },
+                ) { showDanger = !showDanger }
+                if (showDanger) {
+                    HorizontalDivider()
+                    WarningCallout(
+                        "以下选项会放宽 APK 完整性与签名隔离保护，仅在明确知道用途时临时开启，用完建议关闭！",
+                        tone = "bad",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                    PreferenceSwitch("【高危】禁用软件包管理器签名验证", "允许安装被修改/未重签名的 APK", cp.bypassVerification) { st.saveCorePatch(cp.copy(bypassVerification = it)) }
+                    PreferenceSwitch("【极高危】始终使用已装 APP 签名", "任意恶意安装包都可覆盖已装应用！", cp.usePreviousSignatures) { st.saveCorePatch(cp.copy(usePreviousSignatures = it)) }
+                    PreferenceSwitch("【高危】禁用唯一签名匹配", "允许分包使用不同签名", cp.bypassExactSigMatch) { st.saveCorePatch(cp.copy(bypassExactSigMatch = it)) }
+                    PreferenceSwitch("【高危】绕过共享用户签名验证", "允许不同签名共享同一 SharedUID", cp.bypassSharedUser) { st.saveCorePatch(cp.copy(bypassSharedUser = it)) }
+                    PreferenceSwitch("【高危】允许系统应用使用隐藏 API", "放行非平台签名系统应用的隐藏 API", cp.allowHiddenApisForSystemApps) { st.saveCorePatch(cp.copy(allowHiddenApisForSystemApps = it)) }
+                }
             }
         }
     }
@@ -830,10 +853,11 @@ fun TakeoverScreen(settings: AppSettings) {
     }
 }
 
-// ---------------- 实验室 ----------------
+// ---------------- 高危功能收纳区（集中管理所有高风险开关与电源操作） ----------------
 @Composable
-fun LabScreen(settings: AppSettings) {
+fun DangerZoneScreen(settings: AppSettings) {
     val st = App.instance.settings
+    val cp = settings.corePatch
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var pendingReboot by remember { mutableStateOf<Pair<String?, String>?>(null) }
@@ -863,11 +887,24 @@ fun LabScreen(settings: AppSettings) {
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            WarningCallout("实验室功能包含高权限或实验性选项，请确认了解影响后再开启。", modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            WarningCallout(
+                "⚠️ 警告：本页面集中收纳了所有可能影响系统安全性、数据完整性或触发设备重启的高危功能。不了解原理请勿开启！",
+                tone = "bad",
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
         }
         item {
-            SettingGroup("模块刷写与网络") {
-                PreferenceSwitch("启用 Root 模块刷写", "直接刷入 Magisk / KernelSU / APatch ZIP 模块", settings.enableModuleFlash) { v ->
+            SettingGroup("⚠️ 核心破解高危签名项") {
+                PreferenceSwitch("【高危】禁用软件包管理器签名验证", "允许安装被篡改的 APK", cp.bypassVerification) { st.saveCorePatch(cp.copy(bypassVerification = it)) }
+                PreferenceSwitch("【极高危】始终使用已装 APP 签名", "任意安装包都可覆盖已装应用", cp.usePreviousSignatures) { st.saveCorePatch(cp.copy(usePreviousSignatures = it)) }
+                PreferenceSwitch("【高危】禁用唯一签名匹配", "允许分包使用不同签名", cp.bypassExactSigMatch) { st.saveCorePatch(cp.copy(bypassExactSigMatch = it)) }
+                PreferenceSwitch("【高危】绕过共享用户签名验证", "允许不同签名共享 SharedUID", cp.bypassSharedUser) { st.saveCorePatch(cp.copy(bypassSharedUser = it)) }
+                PreferenceSwitch("【高危】允许系统应用使用隐藏 API", "放行非平台签名系统应用隐藏 API", cp.allowHiddenApisForSystemApps) { st.saveCorePatch(cp.copy(allowHiddenApisForSystemApps = it)) }
+            }
+        }
+        item {
+            SettingGroup("⚠️ 实验性与系统修改") {
+                PreferenceSwitch("【高危】启用 Root 模块刷写", "直接刷入 Magisk / KernelSU / APatch ZIP 模块", settings.enableModuleFlash) { v ->
                     st.update { it[boolKey("enable_module_flash")] = v }
                 }
                 PreferenceDropdown(
@@ -888,35 +925,23 @@ fun LabScreen(settings: AppSettings) {
                         }
                     },
                 ) { v -> st.update { it[strKey("lab_http_profile")] = v.name } }
-                PreferenceDropdown(
-                    title = "网络源处理",
-                    items = NetworkSourceMode.entries,
-                    selected = settings.networkSourceMode,
-                    label = {
-                        when (it) {
-                            NetworkSourceMode.SMART -> "智能"
-                            NetworkSourceMode.LOW_STORAGE -> "低存储占用"
-                            else -> "完整下载"
-                        }
-                    },
-                ) { v -> st.update { it[strKey("network_source_mode")] = v.name } }
-                PreferenceSwitch("隐藏桌面图标", "隐藏后可通过拨号 *#*#46789#*#* 或快捷磁贴打开", !settings.showLauncherIcon) { v ->
+                PreferenceSwitch("【谨慎】隐藏桌面图标", "隐藏后仅可通过拨号 *#*#46789#*#* 或快捷磁贴打开", !settings.showLauncherIcon) { v ->
                     st.toggleLauncherIcon(!v)
                     setLauncherAlias(!v)
                 }
             }
         }
         item {
-            SettingGroup("电源菜单（需 ROOT）") {
+            SettingGroup("⚠️ 电源与底层重启（需 ROOT）") {
                 PreferenceItem("重启设备", "标准系统重启") { pendingReboot = null to "重启设备" }
                 HorizontalDivider()
-                PreferenceItem("软重启", "重启 system_server") { pendingReboot = "soft" to "软重启" }
+                PreferenceItem("软重启", "直接结束 system_server") { pendingReboot = "soft" to "软重启" }
                 HorizontalDivider()
                 PreferenceItem("重启到 Recovery") { pendingReboot = "recovery" to "重启到 Recovery" }
                 HorizontalDivider()
                 PreferenceItem("重启到 Bootloader") { pendingReboot = "bootloader" to "重启到 Bootloader" }
                 HorizontalDivider()
-                PreferenceItem("重启到 9008 (EDL)") { pendingReboot = "edl" to "重启到 9008 (EDL)" }
+                PreferenceItem("重启到 9008 (EDL)", "高通深度刷机模式，慎用") { pendingReboot = "edl" to "重启到 9008 (EDL)" }
             }
         }
     }

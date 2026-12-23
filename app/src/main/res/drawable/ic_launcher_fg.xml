@@ -1,4 +1,81 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M54,22L30,46h10v30h28V46h10L54,22z" />
-    <path android:fillColor="#FF3482FF" android:pathData="M54,58l-9,-9h6v-7h6v7h6l-9,9z" />
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 柔和底层投影 -->
+    <path
+        android:fillColor="#26091942"
+        android:pathData="M54,23.5 L78.5,33.5 C80.5,34.3 81.8,36.2 81.8,38.4 L81.8,56.5 C81.8,71.8 69.8,82.5 54,88.5 C38.2,82.5 26.2,71.8 26.2,56.5 L26.2,38.4 C26.2,36.2 27.5,34.3 29.5,33.5 Z" />
+
+    <!-- 玻璃质感六边盾形底座 -->
+    <path android:pathData="M54,21.5 L77.5,31.2 C79.6,32.1 81,34.1 81,36.4 L81,54.8 C81,69.8 69.4,80.4 54,86.2 C38.6,80.4 27,69.8 27,54.8 L27,36.4 C27,34.1 28.4,32.1 30.5,31.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="30"
+                android:startY="22"
+                android:endX="78"
+                android:endY="86"
+                android:type="linear">
+                <item android:color="#40FFFFFF" android:offset="0.0" />
+                <item android:color="#18FFFFFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 盾牌细腻高光描边 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="1.4"
+        android:strokeColor="#66FFFFFF"
+        android:pathData="M54,22.2 L77,31.7 C78.9,32.5 80.2,34.4 80.2,36.5 L80.2,54.6 C80.2,69.1 69,79.4 54,85.1 C39,79.4 27.8,69.1 27.8,54.6 L27.8,36.5 C27.8,34.4 29.1,32.5 31,31.7 Z" />
+
+    <!-- 主体：极简几何 H + 闪电能量核心 -->
+    <!-- H 左柱 -->
+    <path android:pathData="M38.5,38.5 C38.5,36.8 39.9,35.5 41.5,35.5 L44.5,35.5 C46.1,35.5 47.5,36.8 47.5,38.5 L47.5,67.5 C47.5,69.2 46.1,70.5 44.5,70.5 L41.5,70.5 C39.9,70.5 38.5,69.2 38.5,67.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="38"
+                android:startY="35"
+                android:endX="48"
+                android:endY="71"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0.0" />
+                <item android:color="#FFE0F2FE" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- H 右柱 -->
+    <path android:pathData="M60.5,38.5 C60.5,36.8 61.9,35.5 63.5,35.5 L66.5,35.5 C68.1,35.5 69.5,36.8 69.5,38.5 L69.5,67.5 C69.5,69.2 68.1,70.5 66.5,70.5 L63.5,70.5 C61.9,70.5 60.5,69.2 60.5,67.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="60"
+                android:startY="35"
+                android:endX="70"
+                android:endY="71"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0.0" />
+                <item android:color="#FFBAE6FD" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 居中切角能量桥（Hyper 闪电横梁） -->
+    <path android:pathData="M45,50 L57.5,41 L55,50.5 L63,50.5 L50.5,65 L53,55.5 L45,55.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="45"
+                android:startY="41"
+                android:endX="63"
+                android:endY="65"
+                android:type="linear">
+                <item android:color="#FFFEF08A" android:offset="0.0" />
+                <item android:color="#FF38BDF8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

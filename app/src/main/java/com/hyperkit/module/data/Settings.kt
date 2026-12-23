@@ -137,11 +137,11 @@ data class BackupEnvelope(
     val sharedUidExempted: List<NamedPackage> = emptyList(),
 )
 
-// ---------- 全局设置 ----------
+// ---------- 全局设置（安装后三大核心能力默认开启，ROOT 为首选授权并自动回退） ----------
 data class AppSettings(
-    val authorizer: Authorizer = Authorizer.SHIZUKU,
+    val authorizer: Authorizer = Authorizer.ROOT,
     val customizeAuthorizer: String = "",
-    val tryMultipleAuthorizers: Boolean = false,
+    val tryMultipleAuthorizers: Boolean = true,
     val smartAuthorizerCandidates: List<Authorizer> = listOf(Authorizer.ROOT, Authorizer.SHIZUKU, Authorizer.DHIZUKU),
     val alwaysUseRootInSystem: Boolean = false,
     val uninstallFlags: Int = 0,
@@ -213,18 +213,20 @@ data class AppSettings(
 )
 
 data class CorePatchSettings(
-    val downgrade: Boolean = false,
-    val bypassMinSdk: Boolean = false,
+    // 常用安全项（默认开启）
+    val downgrade: Boolean = true,
+    val bypassMinSdk: Boolean = true,
+    val bypassDigest: Boolean = true,
+    val disableVerificationAgent: Boolean = true,
+    val disableHyperosAdbInstallRestrictions: Boolean = true,
+    // 进阶 / 高危项（默认关闭，收纳在高危功能区）
     val bypassVerification: Boolean = false,
     val bypassResourceArscRestrictions: Boolean = false,
-    val bypassDigest: Boolean = false,
     val bypassExactSigMatch: Boolean = false,
     val usePreviousSignatures: Boolean = false,
     val allowHiddenApisForSystemApps: Boolean = false,
     val bypassSharedUser: Boolean = false,
-    val disableVerificationAgent: Boolean = false,
     val disableDeveloperVerification: Boolean = false,
-    val disableHyperosAdbInstallRestrictions: Boolean = false,
     val bypassBlock: Boolean = false,
 ) {
     val activeCount: Int
@@ -233,6 +235,12 @@ data class CorePatchSettings(
             bypassDigest, bypassExactSigMatch, usePreviousSignatures, allowHiddenApisForSystemApps,
             bypassSharedUser, disableVerificationAgent, disableDeveloperVerification,
             disableHyperosAdbInstallRestrictions, bypassBlock,
+        ).count { it }
+
+    val dangerActiveCount: Int
+        get() = listOf(
+            bypassVerification, usePreviousSignatures, bypassExactSigMatch,
+            bypassSharedUser, allowHiddenApisForSystemApps,
         ).count { it }
 }
 
@@ -333,9 +341,9 @@ class SettingsStore(context: Context) {
 
     val settings: Flow<AppSettings> = store.data.map { p ->
         AppSettings(
-            authorizer = p.e(K.authorizer, Authorizer.SHIZUKU),
+            authorizer = p.e(K.authorizer, Authorizer.ROOT),
             customizeAuthorizer = p.s(K.customizeAuthorizer, ""),
-            tryMultipleAuthorizers = p.b(K.tryMultiple, false),
+            tryMultipleAuthorizers = p.b(K.tryMultiple, true),
             smartAuthorizerCandidates = safeDecode<List<String>>(
                 p.s(K.smartCandidates, """["ROOT","SHIZUKU","DHIZUKU"]"""),
                 listOf("ROOT", "SHIZUKU", "DHIZUKU"),
@@ -399,18 +407,18 @@ class SettingsStore(context: Context) {
             historyEnabled = p.b(K.historyEnabled, true),
             historyIndicators = p.b(K.historyIndicators, true),
             corePatch = CorePatchSettings(
-                downgrade = p.b(booleanPreferencesKey(K.corePatchPrefix + "downgrade"), false),
-                bypassMinSdk = p.b(booleanPreferencesKey(K.corePatchPrefix + "bypass_min_sdk"), false),
+                downgrade = p.b(booleanPreferencesKey(K.corePatchPrefix + "downgrade"), true),
+                bypassMinSdk = p.b(booleanPreferencesKey(K.corePatchPrefix + "bypass_min_sdk"), true),
                 bypassVerification = p.b(booleanPreferencesKey(K.corePatchPrefix + "bypass_verification"), false),
                 bypassResourceArscRestrictions = p.b(booleanPreferencesKey(K.corePatchPrefix + "bypass_resource_arsc_restrictions"), false),
-                bypassDigest = p.b(booleanPreferencesKey(K.corePatchPrefix + "bypass_digest"), false),
+                bypassDigest = p.b(booleanPreferencesKey(K.corePatchPrefix + "bypass_digest"), true),
                 bypassExactSigMatch = p.b(booleanPreferencesKey(K.corePatchPrefix + "bypass_exact_sig_match"), false),
                 usePreviousSignatures = p.b(booleanPreferencesKey(K.corePatchPrefix + "use_previous_signatures"), false),
                 allowHiddenApisForSystemApps = p.b(booleanPreferencesKey(K.corePatchPrefix + "allow_hidden_apis_for_system_apps"), false),
                 bypassSharedUser = p.b(booleanPreferencesKey(K.corePatchPrefix + "bypass_shared_user"), false),
-                disableVerificationAgent = p.b(booleanPreferencesKey(K.corePatchPrefix + "disable_verification_agent"), false),
+                disableVerificationAgent = p.b(booleanPreferencesKey(K.corePatchPrefix + "disable_verification_agent"), true),
                 disableDeveloperVerification = p.b(booleanPreferencesKey(K.corePatchPrefix + "disable_developer_verification"), false),
-                disableHyperosAdbInstallRestrictions = p.b(booleanPreferencesKey(K.corePatchPrefix + "disable_hyperos_adb_install_restrictions"), false),
+                disableHyperosAdbInstallRestrictions = p.b(booleanPreferencesKey(K.corePatchPrefix + "disable_hyperos_adb_install_restrictions"), true),
                 bypassBlock = p.b(booleanPreferencesKey(K.corePatchPrefix + "bypass_block"), false),
             ),
             themeCrack = ThemeCrackSettings(
