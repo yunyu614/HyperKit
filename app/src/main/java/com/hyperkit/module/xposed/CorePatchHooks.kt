@@ -39,7 +39,7 @@ object CorePatchHooks {
         HookPrefs.cpBypassVerification || HookPrefs.cpBypassDigest || HookPrefs.cpUsePreviousSignatures ||
             HookPrefs.cpBypassExactSigMatch || HookPrefs.cpBypassSharedUser
 
-    // ---------- 1. APK 签名验证（ApkSignatureVerifier） ----------
+    // ---------- 1. APK 签名验证（严格对齐上游 CorePatch：仅在开启高危 cpBypassVerification 时介入，绝不拦截正常的 v3→v2 回退） ----------
     private fun hookApkSignatureVerifier() {
         val verifier = findClassOrNull("android.util.apk.ApkSignatureVerifier", cl) ?: return
         if (Build.VERSION.SDK_INT >= 30) {
@@ -50,15 +50,16 @@ object CorePatchHooks {
             )
         }
         val signingDetailsClass = signingDetailsClass() ?: return
-        verifier.declaredMethods.filter { it.name.startsWith("verifyV") && it.name.endsWith("Signature") }.forEach { m ->
+        // 仅 Hook verifyV1Signature（绝不 Hook verifyV2/V3/V4，避免拦截正常的签名方案回退导致 system_server 崩溃）
+        verifier.declaredMethods.filter { it.name == "verifyV1Signature" }.forEach { m ->
             hook(m, { param ->
-                if (!anySigBypassEnabled()) return@hook
+                if (!HookPrefs.cpBypassVerification) return@hook
                 val result = param.result
                 val err = param.throwable
                 val hasError = err != null || isErrorParseResult(result)
                 if (!hasError) return@hook
                 val apkPath = param.args.firstOrNull { it is String } as? String
-                val fallback = buildFallbackSigningDetails(signingDetailsClass, apkPath)
+                val fallback = buildFallbackSigningDetails(signingDetailsClass, apkPath, wrapWithDigests = false)
                 if (fallback != null) {
                     param.throwable = null
                     if (isParseResult(result)) {
@@ -100,7 +101,7 @@ object CorePatchHooks {
         null
     }
 
-    private fun buildFallbackSigningDetails(sdClass: Class<*>, apkPath: String?): Any? {
+    private fun buildFallbackSigningDetails(sdClass: Class<*>, apkPath: String?, wrapWithDigests: Boolean = false): Any? {
         val sigs: Array<android.content.pm.Signature> = when {
             HookPrefs.cpBypassDigest && HookPrefs.cpUsePreviousSignatures -> previousSignatures(apkPath) ?: platformSignatures()
             HookPrefs.cpBypassDigest -> certFromApk(apkPath) ?: platformSignatures()
@@ -114,14 +115,16 @@ object CorePatchHooks {
             null
         } ?: return null
 
-        try {
-            val wrapper = findClassOrNull("android.util.apk.ApkSignatureVerifier\$SigningDetailsWithDigests", cl)
-            val wc = wrapper?.getDeclaredConstructor(sdClass, Map::class.java)
-            if (wc != null) {
-                wc.isAccessible = true
-                return wc.newInstance(details, null)
+        if (wrapWithDigests) {
+            try {
+                val wrapper = findClassOrNull("android.util.apk.ApkSignatureVerifier\$SigningDetailsWithDigests", cl)
+                val wc = wrapper?.getDeclaredConstructor(sdClass, Map::class.java)
+                if (wc != null) {
+                    wc.isAccessible = true
+                    return wc.newInstance(details, null)
+                }
+            } catch (_: Throwable) {
             }
-        } catch (_: Throwable) {
         }
         return details
     }
@@ -186,34 +189,43 @@ object CorePatchHooks {
         }
     }
 
-    // ---------- 3. SigningDetails 能力检查 ----------
+    // ---------- 3. SigningDetails 能力检查（精确匹配 (SigningDetails, int) 重载，零堆栈遍历开销） ----------
     private fun hookSigningDetails() {
         val sd = signingDetailsClass() ?: return
+        val intType = Int::class.javaPrimitiveType!!
         fun flagsAllowed(param: XC_MethodHook.MethodHookParam): Boolean {
-            val f = param.args.getOrNull(1) as? Int ?: return true
+            val f = param.args.getOrNull(1) as? Int ?: return false
             return f != 4 && f != 16
         }
-        hookAll(sd, "checkCapability") { param ->
-            if (HookPrefs.cpBypassDigest && flagsAllowed(param) && (HookPrefs.cpBypassVerification || inInstallFlow())) {
-                param.result = true
-            }
-        }
-        hookAll(sd, "checkCapabilityRecover") { param ->
-            if (HookPrefs.cpBypassDigest && flagsAllowed(param)) {
-                param.result = true
-            }
-        }
-        if (Build.VERSION.SDK_INT >= 30) {
-            hookAll(sd, "hasCommonAncestor") { param ->
-                if (HookPrefs.cpBypassDigest && HookPrefs.cpBypassSharedUser &&
-                    Thread.currentThread().stackTrace.any { it.methodName == "verifySignatures" }
-                ) {
+        findMethod(sd, "checkCapability", sd, intType)?.let { m ->
+            hook(m, { param ->
+                if (HookPrefs.cpBypassDigest && flagsAllowed(param)) {
                     param.result = true
                 }
+            }, before = true)
+        }
+        findMethod(sd, "checkCapabilityRecover", sd, intType)?.let { m ->
+            hook(m, { param ->
+                if (HookPrefs.cpBypassDigest && flagsAllowed(param)) {
+                    param.result = true
+                }
+            }, before = true)
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            findMethod(sd, "hasCommonAncestor", sd)?.let { m ->
+                hook(m, { param ->
+                    if (HookPrefs.cpBypassDigest && HookPrefs.cpBypassSharedUser &&
+                        Thread.currentThread().stackTrace.any { it.methodName == "verifySignatures" }
+                    ) {
+                        param.result = true
+                    }
+                }, before = true)
             }
         }
-        hookAll(sd, "signaturesMatchExactly") { param ->
-            if (HookPrefs.cpBypassExactSigMatch) param.result = true
+        findMethod(sd, "signaturesMatchExactly", sd)?.let { m ->
+            hook(m, { param ->
+                if (HookPrefs.cpBypassExactSigMatch) param.result = true
+            }, before = true)
         }
     }
 
@@ -273,17 +285,8 @@ object CorePatchHooks {
     // ---------- 7. KeySetManagerService ----------
     private fun hookKeySetManagerService() {
         val cls = findClassOrNull("com.android.server.pm.KeySetManagerService", cl) ?: return
-        val tl = ThreadLocal<Boolean>()
-        hookAll(cls, "shouldCheckUpgradeKeySetLocked") { param ->
-            if (HookPrefs.cpBypassDigest && inInstallFlow()) {
-                tl.set(true)
-                param.result = true
-            } else {
-                tl.set(false)
-            }
-        }
-        hookAll(cls, "checkUpgradeKeySetLocked") { param ->
-            if (HookPrefs.cpBypassDigest && tl.get() == true) param.result = true
+        hookAll(cls, "shouldCheckUpgradeKeySetLocked", before = true) { param ->
+            if (HookPrefs.cpBypassDigest) param.result = false
         }
     }
 
