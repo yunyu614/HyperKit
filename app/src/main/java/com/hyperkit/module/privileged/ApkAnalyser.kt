@@ -65,7 +65,11 @@ object ApkAnalyser {
         return uris.mapNotNull { uri ->
             try {
                 val name = queryDisplayName(context, uri) ?: "install_${System.currentTimeMillis()}.apk"
-                val safe = name.replace(Regex("[/\\\\:*?\"<>|\\s]+"), "_")
+                var safe = name.replace(Regex("[/\\\\:*?\"<>|\\s]+"), "_")
+                val lower = safe.lowercase()
+                if (!lower.endsWith(".apk") && !lower.endsWith(".apks") && !lower.endsWith(".xapk") && !lower.endsWith(".apkm") && !lower.endsWith(".zip")) {
+                    safe += ".apk"
+                }
                 val out = File(cacheDir, "${System.nanoTime()}_$safe")
                 if (uri.scheme == "file") {
                     val src = File(uri.path ?: return@mapNotNull null)

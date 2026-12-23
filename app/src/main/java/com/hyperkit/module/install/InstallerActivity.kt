@@ -2,23 +2,33 @@ package com.hyperkit.module.install
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +38,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,6 +70,7 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -65,7 +78,6 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
 import java.io.File
 
 sealed class InstallUiState {
@@ -93,33 +105,107 @@ class InstallerActivity : androidx.activity.ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val settings = App.instance.settings.snapshot()
-        val uris = collectUris(intent)
-        if (uris.isEmpty()) {
-            finish()
-            return
-        }
         setContent {
             HyperKitTheme(settings) {
-                WindowDialog(
-                    show = true,
-                    onDismissRequest = {
-                        if (state.value !is InstallUiState.Installing) {
-                            toastCancel()
-                            finish()
+                BackHandler(enabled = state.value !is InstallUiState.Installing) {
+                    toastCancel()
+                    finish()
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.48f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            if (state.value !is InstallUiState.Installing) {
+                                toastCancel()
+                                finish()
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Card(
+                        modifier = Modifier
+                            .padding(horizontal = 24.dp, vertical = 32.dp)
+                            .widthIn(max = 420.dp)
+                            .heightIn(max = 680.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(28.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 20.dp)) {
+                            InstallDialogContent(
+                                state = state.value,
+                                overrides = overrides.value,
+                                onOverride = { k, v -> overrides.value = overrides.value + (k to v) },
+                                actions = actions(),
+                            )
                         }
-                    },
-                    content = {
-                        InstallDialogContent(
-                            state = state.value,
-                            overrides = overrides.value,
-                            onOverride = { k, v -> overrides.value = overrides.value + (k to v) },
-                            actions = actions(),
-                        )
-                    },
-                )
+                    }
+                }
             }
         }
-        resolve(uris)
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        if (incoming == null) {
+            state.value = InstallUiState.Failed("未收到有效的安装请求")
+            return
+        }
+        val uris = collectUris(incoming)
+        if (uris.isNotEmpty()) {
+            resolve(uris)
+            return
+        }
+        val sessionId = incoming.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        if (sessionId != -1) {
+            resolveSession(sessionId)
+            return
+        }
+        state.value = InstallUiState.Failed("未解析到安装包 URI（action=${incoming.action ?: "null"}, type=${incoming.type ?: "null"}）")
+    }
+
+    /** 处理系统 PackageInstaller 会话确认（如 Chrome / 应用商店发起的 CONFIRM_INSTALL + EXTRA_SESSION_ID） */
+    private fun resolveSession(sessionId: Int) {
+        state.value = InstallUiState.Resolving
+        scope.launch(Dispatchers.IO) {
+            val cache = File(cacheDir, "session_$sessionId").apply { mkdirs() }
+            val stagedApks = ArrayList<File>()
+            // 1. 尝试从 ROOT 读取 /data/app/vmdl<sessionId>.tmp/*.apk
+            val shell = AuthorizerManager.resolve(this@InstallerActivity, App.instance.settings, Authorizer.ROOT)
+            if (shell != null) {
+                val findRes = shell.exec("ls /data/app/vmdl${sessionId}.tmp/*.apk 2>/dev/null", 10_000)
+                val paths = findRes.stdout.lines().map { it.trim() }.filter { it.endsWith(".apk", true) }
+                for ((idx, p) in paths.withIndex()) {
+                    val dst = File(cache, p.substringAfterLast('/').ifBlank { "stage_$idx.apk" })
+                    val cp = shell.exec("cp '${p.replace("'", "'\\''")}' '${dst.absolutePath}' && chmod 644 '${dst.absolutePath}'", 30_000)
+                    if (cp.isSuccess && dst.exists() && dst.length() > 0) stagedApks += dst
+                }
+            }
+            if (stagedApks.isNotEmpty()) {
+                val uris = stagedApks.map { Uri.fromFile(it) }
+                cachedUris = uris
+                resolve(uris)
+                return@launch
+            }
+            // 2. 兜底：若无 ROOT 或未能读取暂存目录，直接尝试放行该会话或报错提示
+            val info = runCatching { packageManager.packageInstaller.getSessionInfo(sessionId) }.getOrNull()
+            val pkg = info?.appPackageName ?: "会话 #$sessionId"
+            state.value = InstallUiState.Failed("收到系统安装会话（$pkg），请授予 HyperKit ROOT 权限以读取暂存 APK 文件")
+        }
     }
 
     private fun actions() = InstallerActions(
@@ -180,7 +266,8 @@ class InstallerActivity : androidx.activity.ComponentActivity() {
             val profiles = App.instance.settings.snapshotProfiles()
             val initiator = initiatorPackage()
             val profile = InstallController.profileFor(settings, profiles, initiator)
-            val cache = File(cacheDir, "install_${System.currentTimeMillis()}").apply { mkdirs() }
+            val baseCache = externalCacheDir ?: cacheDir
+            val cache = File(baseCache, "install_${System.currentTimeMillis()}").apply { mkdirs() }
             val files = ApkAnalyser.materialize(this@InstallerActivity, uris, cache)
             if (files.isEmpty()) {
                 state.value = InstallUiState.Failed("URI 解析失败：无法读取所选文件")

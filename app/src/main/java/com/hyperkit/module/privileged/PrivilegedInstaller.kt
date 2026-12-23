@@ -75,15 +75,16 @@ class PrivilegedInstaller(private val shell: Shell) {
         flags += installer
 
         if (req.entries.size == 1) {
+            val apk = req.entries.first()
+            val escapedPath = apk.file.absolutePath.replace("'", "'\\''")
             val cmd = buildString {
-                append("pm install")
+                append("cat '").append(escapedPath).append("' | pm install -S ").append(apk.sizeBytes)
                 flags.forEach { append(" '").append(it.replace("'", "'\\''")).append("'") }
-                append(" '").append(req.entries.first().file.absolutePath.replace("'", "'\\''")).append("'")
             }
             return runInstall(cmd, pkg, req)
         }
 
-        // 分包：使用 install-create / install-write / install-commit
+        // 分包：使用 install-create / install-write（stdin 流式写入，绕过 SELinux 文件访问限制）/ install-commit
         val totalSize = req.entries.sumOf { it.sizeBytes }
         val create = buildString {
             append("pm install-create -S ").append(totalSize)
@@ -98,7 +99,8 @@ class PrivilegedInstaller(private val shell: Shell) {
         }
         for ((i, e) in req.entries.withIndex()) {
             val name = if (e.isBase) "base.apk" else (e.splitName ?: "split_$i").removeSuffix(".apk") + ".apk"
-            val write = "pm install-write -S ${e.sizeBytes} $sessionId '$name' '${e.file.absolutePath.replace("'", "'\\''")}'"
+            val escapedPath = e.file.absolutePath.replace("'", "'\\''")
+            val write = "cat '$escapedPath' | pm install-write -S ${e.sizeBytes} $sessionId '$name' -"
             val w = shell.exec(write, 180_000)
             if (!w.isSuccess) {
                 shell.exec("pm install-abandon $sessionId")
