@@ -165,6 +165,7 @@ data class AppSettings(
     val notificationSuccessAutoClearSeconds: Int = 0,
     val showOppoSpecial: Boolean = false,
     val checkAppSignature: Boolean = true,
+    val autoDeleteAfterInstall: Boolean = false,
     val checkSplitPackageSignatures: Boolean = false,
     val showSignatureInfoOnMatch: Boolean = false,
     val showSignatureDetails: Boolean = false,
@@ -287,6 +288,7 @@ class SettingsStore(context: Context) {
         val successAutoClear = intPreferencesKey("notification_success_auto_clear_seconds")
         val showOppo = booleanPreferencesKey("show_oppo_special")
         val checkSignature = booleanPreferencesKey("check_app_signature")
+        val autoDeleteAfterInstall = booleanPreferencesKey("auto_delete_after_install")
         val checkSplitSignature = booleanPreferencesKey("check_split_package_signatures")
         val showSignatureOnMatch = booleanPreferencesKey("show_signature_info_on_match")
         val showSignatureDetails = booleanPreferencesKey("show_signature_details")
@@ -372,6 +374,7 @@ class SettingsStore(context: Context) {
             notificationSuccessAutoClearSeconds = p.i(K.successAutoClear, 0),
             showOppoSpecial = p.b(K.showOppo, false),
             checkAppSignature = p.b(K.checkSignature, true),
+            autoDeleteAfterInstall = p.b(K.autoDeleteAfterInstall, false),
             checkSplitPackageSignatures = p.b(K.checkSplitSignature, false),
             showSignatureInfoOnMatch = p.b(K.showSignatureOnMatch, false),
             showSignatureDetails = p.b(K.showSignatureDetails, false),
@@ -519,7 +522,7 @@ class SettingsStore(context: Context) {
             "show_dhizuku_auto_close_count_down_menu", "show_dialog_install_extended_menu", "expand_dialog_temporary_settings_by_default",
             "show_dialog_install_intelligent_suggestion", "show_disable_notification_for_dialog_install", "auto_silent_install",
             "long_click_background_install", "auto_background_install", "show_dialog_when_pressing_notification",
-            "notification_success_auto_clear_seconds", "show_oppo_special", "check_app_signature", "check_split_package_signatures",
+            "notification_success_auto_clear_seconds", "show_oppo_special", "check_app_signature", "auto_delete_after_install", "check_split_package_signatures",
             "show_signature_info_on_match", "show_signature_details", "detect_xposed_module", "quick_open_lsposed",
             "installer_require_biometric_auth_mode", "uninstaller_require_biometric_auth", "uninstall_all_users", "uninstall_keep_data",
             "uninstall_delete_system_app", "lab_show_file_path", "lab_show_install_initiator", "lab_tap_icon_to_share",

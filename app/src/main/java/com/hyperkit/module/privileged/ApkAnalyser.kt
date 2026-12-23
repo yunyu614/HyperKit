@@ -94,6 +94,47 @@ object ApkAnalyser {
         null
     }
 
+    /** 尝试将 content:// 或 file:// Uri 还原为真实本地文件路径，供“安装后删除安装包”使用 */
+    fun resolveRealPath(context: Context, uri: Uri): String? {
+        if (uri.scheme == "file") return uri.path
+        // 1. 查询 MediaStore _data 列
+        try {
+            context.contentResolver.query(uri, arrayOf("_data"), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex("_data")
+                    if (idx >= 0) {
+                        val p = c.getString(idx)
+                        if (!p.isNullOrBlank() && p.startsWith("/")) return p
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        // 2. 常见 FileProvider / ExternalStorage Documents Uri 路径解析
+        val path = uri.path ?: return null
+        val authority = uri.authority ?: ""
+        if (authority == "com.android.externalstorage.documents") {
+            val docId = runCatching { android.provider.DocumentsContract.getDocumentId(uri) }.getOrNull()
+            if (docId != null && docId.startsWith("primary:")) {
+                return "/storage/emulated/0/" + docId.removePrefix("primary:")
+            }
+        }
+        // FileProvider 常见前缀：/external_files/... /root/... /storage/emulated/0/...
+        val markers = listOf("/storage/emulated/", "/sdcard/")
+        for (m in markers) {
+            val idx = path.indexOf(m)
+            if (idx >= 0) return path.substring(idx)
+        }
+        val providerPrefixes = listOf("/external_files/", "/external_storage_root/", "/external/", "/my_images/", "/download/", "/files_root/")
+        for (prefix in providerPrefixes) {
+            if (path.startsWith(prefix)) {
+                val candidate = "/storage/emulated/0/" + path.removePrefix(prefix)
+                if (File(candidate).exists()) return candidate
+            }
+        }
+        return null
+    }
+
     /**
      * 判断一个文件是单个 APK、APKS/XAPK/ZIP 组合包还是 Magisk 模块。
      * 注意：APK 本质也是 ZIP 文件，因此必须先判断是否为 APK（后缀 .apk 或包内含 AndroidManifest.xml）！

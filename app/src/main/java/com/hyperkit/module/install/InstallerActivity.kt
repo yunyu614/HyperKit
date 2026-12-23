@@ -324,6 +324,8 @@ class InstallerActivity : androidx.activity.ComponentActivity() {
             fromAdb = o["from_adb"] ?: false,
             dryRun = o["dry_run"] ?: false,
             disableVerification = o["disable_verification"] ?: settings.disableAdbInstallVerify,
+            autoDelete = o["auto_delete"] ?: (settings.autoDeleteAfterInstall || st.profile.autoDelete),
+            sourceUris = cachedUris,
             temporaryOverrides = o,
         )
     }
@@ -804,7 +806,16 @@ private fun ReadyView(
             }
         }
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(10.dp))
+        // 直观快捷开关：安装成功后是否删除原安装包
+        val autoDeleteChecked = overrides["auto_delete"] ?: (settings.autoDeleteAfterInstall || state.profile.autoDelete)
+        PreferenceSwitch(
+            title = "安装后删除安装包",
+            summary = null,
+            checked = autoDeleteChecked,
+        ) { onOverride("auto_delete", it) }
+
+        Spacer(Modifier.height(10.dp))
         // 堆叠式主按钮 + 取消按钮（复刻截图极简风格）
         val canInstall = state.selected.isNotEmpty() && state.result.baseEntries.size <= 1 && sigBlockMsg == null
         Button(

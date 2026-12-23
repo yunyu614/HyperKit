@@ -33,6 +33,8 @@ data class InstallRequest(
     val fromAdb: Boolean = false,
     val dryRun: Boolean = false,
     val disableVerification: Boolean = false,
+    val autoDelete: Boolean = false,
+    val sourceUris: List<Uri> = emptyList(),
     val temporaryOverrides: Map<String, Boolean> = emptyMap(),
 )
 

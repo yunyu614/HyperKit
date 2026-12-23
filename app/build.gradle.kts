@@ -13,8 +13,8 @@ android {
         applicationId = "com.hyperkit.module"
         minSdk = 27
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.2.3"
+        versionCode = 7
+        versionName = "1.2.4"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 

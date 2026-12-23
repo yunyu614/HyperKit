@@ -105,6 +105,10 @@ fun InstallerSettingsScreen(s: AppSettings) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             SettingGroup("授权与签名") {
+                PreferenceSwitch("安装成功后自动删除安装包", "默认开启后，安装完成将自动删除原 APK 文件", s.autoDeleteAfterInstall) { v ->
+                    st.update { it[boolKey("auto_delete_after_install")] = v }
+                }
+                HorizontalDivider()
                 PreferenceSwitch("智能授权回退", "主授权方式不可用时依次尝试候选方式", s.tryMultipleAuthorizers) { v ->
                     st.update { it[boolKey("try_multiple_authorizers_on_install")] = v }
                 }

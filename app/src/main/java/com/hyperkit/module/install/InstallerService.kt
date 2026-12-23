@@ -97,11 +97,16 @@ class InstallerService : Service() {
         val multi = paths.size > 1
         val entries = paths.map { ApkAnalyser.parseApk(File(it), fromBundle = multi) }
         if (entries.isEmpty()) return null
+        val autoDelete = intent?.getBooleanExtra("autoDelete", settings.autoDeleteAfterInstall || profile.autoDelete)
+            ?: (settings.autoDeleteAfterInstall || profile.autoDelete)
+        val sourceUris = intent?.getStringArrayListExtra("sourceUris")?.mapNotNull { runCatching { android.net.Uri.parse(it) }.getOrNull() } ?: emptyList()
         return InstallRequest(
             entries = entries,
             profile = profile,
             settings = settings,
             initiatorPackage = intent?.getStringExtra("initiator"),
+            autoDelete = autoDelete,
+            sourceUris = sourceUris,
         )
     }
 
@@ -125,6 +130,8 @@ class InstallerService : Service() {
         fun start(context: Context, intent: Intent, req: InstallRequest) {
             intent.putExtra("profileId", req.profile.id)
             intent.putExtra("initiator", req.initiatorPackage)
+            intent.putExtra("autoDelete", req.autoDelete)
+            intent.putStringArrayListExtra("sourceUris", ArrayList(req.sourceUris.map { it.toString() }))
             try {
                 context.startForegroundService(intent)
             } catch (_: Exception) {

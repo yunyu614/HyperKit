@@ -142,7 +142,7 @@ object InstallController {
                 r
             }
         }
-        finishOutcome(context, outcome, pkg, label, req, preInstalled, background, shell != null)
+        finishOutcome(context, outcome, pkg, label, req, preInstalled, background, shell)
         withContext(Dispatchers.Main) { listener?.onComplete(outcome, pkg, label) }
         outcome
     }
@@ -156,8 +156,9 @@ object InstallController {
         req: InstallRequest,
         preInstalled: android.content.pm.PackageInfo?,
         background: Boolean,
-        usedShell: Boolean,
+        shell: Shell?,
     ) {
+        val usedShell = shell != null
         val settings = App.instance.settings.snapshot()
         val success = outcome is InstallOutcome.Success && outcome.message != "pending"
         if (settings.historyEnabled) {
@@ -185,15 +186,14 @@ object InstallController {
                 ),
             )
         }
-        if (success && req.profile.autoDelete) {
-            req.entries.map { it.file }.distinct().forEach { f ->
-                if (f.exists() && f.parentFile?.name?.startsWith("install_") != true) f.delete()
-            }
-            if (req.profile.autoDeleteZip) {
-                req.entries.firstOrNull()?.file?.parentFile?.listFiles()
-                    ?.filter { it.extension.lowercase() in setOf("zip", "apks", "xapk", "apkm") }
-                    ?.forEach { it.delete() }
-            }
+        if (success && req.autoDelete) {
+            deleteSourceApks(context, req, shell)
+        }
+        // 清理本次临时缓存目录
+        if (success) {
+            req.entries.mapNotNull { it.file.parentFile }.distinct()
+                .filter { it.name.startsWith("install_") || it.name.startsWith("session_") || it.name == "extracted" }
+                .forEach { dir -> runCatching { dir.deleteRecursively() } }
         }
         val showToast = when (req.profile.toastMode) {
             1 -> true
@@ -283,6 +283,43 @@ object InstallController {
             .setOngoing(true)
             .setProgress(0, 0, true)
         return builder.build()
+    }
+
+    /** 删除原始安装包（支持 DocumentsContract / ContentResolver / 本地 File / ROOT 或 Shizuku rm -f） */
+    private fun deleteSourceApks(context: Context, req: InstallRequest, shell: Shell?) {
+        val realPaths = LinkedHashSet<String>()
+        for (uri in req.sourceUris) {
+            val realPath = ApkAnalyser.resolveRealPath(context, uri)
+            if (realPath != null) realPaths += realPath
+            var deleted = false
+            if (uri.scheme == "content") {
+                deleted = runCatching {
+                    android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri)
+                }.getOrDefault(false)
+                if (!deleted) {
+                    deleted = runCatching {
+                        context.contentResolver.delete(uri, null, null) > 0
+                    }.getOrDefault(false)
+                }
+            }
+            if (!deleted && realPath != null) {
+                val f = File(realPath)
+                if (f.exists()) deleted = runCatching { f.delete() }.getOrDefault(false)
+                if (!deleted && shell != null) {
+                    val escaped = realPath.replace("'", "'\\''")
+                    shell.exec("rm -f '$escaped'", 10_000)
+                }
+            }
+        }
+        // 同时清理非缓存目录的直接文件路径
+        req.entries.map { it.file }.distinct().forEach { f ->
+            val p = f.parentFile?.name ?: ""
+            if (!p.startsWith("install_") && !p.startsWith("session_") && p != "extracted" && f.absolutePath !in realPaths) {
+                if (!runCatching { f.delete() }.getOrDefault(false) && shell != null) {
+                    shell.exec("rm -f '${f.absolutePath.replace("'", "'\\''")}'", 10_000)
+                }
+            }
+        }
     }
 
     /** 选取适用于某发起方的配置 */
