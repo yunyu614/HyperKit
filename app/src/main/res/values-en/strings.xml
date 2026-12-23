@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HyperKit</string>
+    <string name="xposed_description">All-in-one module: CorePatch (signature / downgrade / SDK bypass) + HyperOS theme crack + installer takeover. Select the recommended scope and reboot.</string>
+    <string name="channel_install">Install progress</string>
+    <string name="channel_install_desc">Shows install stages and progress</string>
+    <string name="channel_background">Background</string>
+    <string name="channel_background_desc">Result notifications after installation</string>
+    <string name="uninstall_title">Uninstall HyperKit</string>
+    <string name="uninstall_content">After uninstalling you can no longer install apps, crack themes or bypass signature checks with HyperKit.</string>
+    <string name="install_success_toast">Installed: %1$s</string>
+    <string name="install_failed_toast">Install failed: %1$s</string>
+    <string name="notif_success_title">Done</string>
+    <string name="notif_failed_title">Failed</string>
+    <string name="auth_to_continue">Authenticate to continue</string>
+</resources>

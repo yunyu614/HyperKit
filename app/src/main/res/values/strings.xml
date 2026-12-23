@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HyperKit</string>
+    <string name="xposed_description">三合一模块：核心破解（签名/降级/SDK 绕过）+ HyperOS 主题破解 + 安装接管。勾选推荐作用域并重启。</string>
+    <string name="channel_install">安装进度</string>
+    <string name="channel_install_desc">显示安装的阶段与进度</string>
+    <string name="channel_background">后台通知</string>
+    <string name="channel_background_desc">安装完成后的结果通知</string>
+    <string name="uninstall_title">卸载 HyperKit</string>
+    <string name="uninstall_content">卸载后将不能再使用 HyperKit 来安装应用、破解主题与绕过签名校验。</string>
+    <string name="install_success_toast">安装成功：%1$s</string>
+    <string name="install_failed_toast">安装失败：%1$s</string>
+    <string name="notif_success_title">操作成功</string>
+    <string name="notif_failed_title">操作失败</string>
+    <string name="auth_to_continue">请认证以确认此操作</string>
+</resources>

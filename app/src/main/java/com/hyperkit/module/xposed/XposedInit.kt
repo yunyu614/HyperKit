@@ -1,0 +1,203 @@
+package com.hyperkit.module.xposed
+
+import android.content.SharedPreferences
+import de.robv.android.xposed.IXposedHookLoadPackage
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XSharedPreferences
+import de.robv.android.xposed.XposedBridge
+import de.robv.android.xposed.XposedHelpers
+import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
+import java.lang.reflect.Member
+
+/** Xposed 日志 */
+object XLog {
+    private const val TAG = "HyperKit"
+    fun i(msg: String) = XposedBridge.log("[$TAG] $msg")
+    fun d(msg: String) = XposedBridge.log("[$TAG][D] $msg")
+    fun e(msg: String, t: Throwable? = null) {
+        XposedBridge.log("[$TAG][E] $msg")
+        t?.let { XposedBridge.log(it) }
+    }
+}
+
+/** system_server 中获取 systemContext（ActivityThread 为隐藏 API，反射调用） */
+fun systemContext(): android.content.Context? = try {
+    val at = Class.forName("android.app.ActivityThread").getMethod("currentActivityThread").invoke(null)
+    at.javaClass.getMethod("getSystemContext").invoke(at) as? android.content.Context
+} catch (_: Throwable) {
+    null
+}
+
+/** 读取模块端的开关（world-readable prefs，支持运行时热重载） */
+object HookPrefs {
+    const val MODULE_PKG = "com.hyperkit.module"
+    private const val FILE = "xposed_prefs"
+
+    private val xsp: XSharedPreferences? by lazy {
+        try {
+            XSharedPreferences(MODULE_PKG, FILE).apply {
+                makeWorldReadable()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun currentPrefs(): SharedPreferences {
+        val x = xsp
+        if (x != null) {
+            try {
+                if (x.hasFileChanged()) x.reload()
+                if (x.file.canRead()) return x
+            } catch (_: Throwable) {
+            }
+        }
+        return fallback()
+    }
+
+    private fun fallback(): SharedPreferences = try {
+        systemContext()?.getSharedPreferences(FILE, 0) ?: EmptyPrefs
+    } catch (_: Throwable) {
+        EmptyPrefs
+    }
+
+    private object EmptyPrefs : SharedPreferences {
+        override fun getAll(): MutableMap<String, *> = mutableMapOf<String, Any?>()
+        override fun getString(key: String?, defValue: String?): String? = defValue
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+        override fun getInt(key: String?, defValue: Int): Int = defValue
+        override fun getLong(key: String?, defValue: Long): Long = defValue
+        override fun getFloat(key: String?, defValue: Float): Float = defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = defValue
+        override fun contains(key: String?): Boolean = false
+        override fun edit(): SharedPreferences.Editor = throw UnsupportedOperationException()
+        override fun registerOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+    }
+
+    fun bool(key: String, def: Boolean = false): Boolean = try {
+        currentPrefs().getBoolean(key, def)
+    } catch (_: Throwable) {
+        def
+    }
+
+    fun string(key: String, def: String = ""): String = try {
+        currentPrefs().getString(key, def) ?: def
+    } catch (_: Throwable) {
+        def
+    }
+
+    val cpDowngrade get() = bool("cp_downgrade")
+    val cpBypassMinSdk get() = bool("cp_bypass_min_sdk")
+    val cpBypassVerification get() = bool("cp_bypass_verification")
+    val cpBypassArsc get() = bool("cp_bypass_resource_arsc_restrictions")
+    val cpBypassDigest get() = bool("cp_bypass_digest")
+    val cpBypassExactSigMatch get() = bool("cp_bypass_exact_sig_match")
+    val cpUsePreviousSignatures get() = bool("cp_use_previous_signatures")
+    val cpAllowHiddenApis get() = bool("cp_allow_hidden_apis_for_system_apps")
+    val cpBypassSharedUser get() = bool("cp_bypass_shared_user")
+    val cpDisableVerificationAgent get() = bool("cp_disable_verification_agent")
+    val cpDisableDeveloperVerification get() = bool("cp_disable_developer_verification")
+    val cpDisableHyperosAdb get() = bool("cp_disable_hyperos_adb_install_restrictions")
+    val cpBypassBlock get() = bool("cp_bypass_block")
+
+    val tcEnabled get() = bool("tc_enabled", true)
+    val tcThemeStore get() = bool("tc_theme_store", true)
+    val tcPersonalAssistant get() = bool("tc_personal_assistant", true)
+    val tcLauncher get() = bool("tc_launcher", true)
+    val tcSystemDrm get() = bool("tc_system_drm", true)
+    val tcLargeIcon get() = bool("tc_large_icon_rights", true)
+
+    val xposedForceInstaller get() = bool("xposed_force_default_installer", true)
+    val xposedAutoApprove get() = bool("xposed_auto_approve_sessions", true)
+    val autoApproveScopes: Set<String> get() = string("auto_approve_scopes").split(',').filter { it.isNotBlank() }.toSet()
+    val blacklistPackages: Set<String> get() = string("blacklist_packages").split(',').filter { it.isNotBlank() }.toSet()
+    val blacklistSharedUids: Set<String> get() = string("blacklist_shared_uids").split(',').filter { it.isNotBlank() }.toSet()
+}
+
+// ---------- Hook 辅助 ----------
+inline fun hook(
+    method: Member?,
+    crossinline body: (XC_MethodHook.MethodHookParam) -> Unit,
+    before: Boolean = false,
+): XC_MethodHook.Unhook? {
+    if (method == null) return null
+    return XposedBridge.hookMethod(method, object : XC_MethodHook() {
+        override fun beforeHookedMethod(param: MethodHookParam) {
+            if (before) try {
+                body(param)
+            } catch (t: Throwable) {
+                XLog.e("hook before ${method.name}", t)
+            }
+        }
+
+        override fun afterHookedMethod(param: MethodHookParam) {
+            if (!before) try {
+                body(param)
+            } catch (t: Throwable) {
+                XLog.e("hook after ${method.name}", t)
+            }
+        }
+    })
+}
+
+inline fun hookAll(
+    cls: Class<*>?,
+    name: String,
+    before: Boolean = false,
+    crossinline body: (XC_MethodHook.MethodHookParam) -> Unit,
+): Int {
+    if (cls == null) return 0
+    val methods = cls.declaredMethods.filter { it.name == name }
+    methods.forEach { hook(it, body, before = before) }
+    return methods.size
+}
+
+fun returnConstant(method: Member?, value: Any?): XC_MethodHook.Unhook? =
+    hook(method, { it.result = value }, before = true)
+
+fun findMethod(cls: Class<*>?, name: String, vararg params: Class<*>): Member? {
+    if (cls == null) return null
+    return try {
+        XposedHelpers.findMethodExactIfExists(cls, name, *params)
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+fun findClassOrNull(name: String, cl: ClassLoader): Class<*>? = try {
+    Class.forName(name, false, cl)
+} catch (_: Throwable) {
+    null
+}
+
+inline fun safely(tag: String, body: () -> Unit) {
+    try {
+        body()
+    } catch (t: Throwable) {
+        XLog.e("[$tag] hook failed", t)
+    }
+}
+
+/** 模块入口 */
+class XposedInit : IXposedHookLoadPackage {
+    override fun handleLoadPackage(lpparam: LoadPackageParam) {
+        if (lpparam.packageName == HookPrefs.MODULE_PKG) {
+            safely("SelfActive") {
+                val cls = findClassOrNull("com.hyperkit.module.ui.ModuleStatus", lpparam.classLoader)
+                returnConstant(findMethod(cls, "isHookedByXposed"), true)
+            }
+            return
+        }
+        when (lpparam.packageName) {
+            "android" -> {
+                CorePatchHooks.apply(lpparam)
+                ThemeCrackHooks.applySystem(lpparam)
+                InstallerXposedHooks.apply(lpparam)
+            }
+            "com.android.thememanager" -> ThemeCrackHooks.applyThemeStore(lpparam)
+            "com.miui.personalassistant" -> ThemeCrackHooks.applyPersonalAssistant(lpparam)
+            "com.miui.home" -> ThemeCrackHooks.applyLauncher(lpparam)
+        }
+    }
+}
