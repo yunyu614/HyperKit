@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +31,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.core.graphics.drawable.toBitmap
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -38,10 +41,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
 
 /** 应用图标（Drawable → Compose） */
 @Composable
@@ -99,7 +101,10 @@ fun PreferenceItem(
     )
 }
 
-/** 下拉选择偏好项 */
+/**
+ * 稳定版单项选择偏好项：使用标准 Compose Dialog + Miuix Card + RadioButtonPreference，
+ * 彻底规避 Miuix 0.9.4 WindowDropdownPreference / WindowNavigationEventScope 在部分系统上的点击闪退。
+ */
 @Composable
 fun <T> PreferenceDropdown(
     title: String,
@@ -109,14 +114,48 @@ fun <T> PreferenceDropdown(
     summary: String? = null,
     onSelected: (T) -> Unit,
 ) {
-    val idx = items.indexOf(selected).coerceAtLeast(0)
-    WindowDropdownPreference(
-        items = items.map(label),
-        selectedIndex = idx,
+    var showPicker by remember { mutableStateOf(false) }
+    val currentLabel = remember(selected, items) { label(selected) }
+    val displaySummary = if (summary.isNullOrBlank()) currentLabel else "$summary · $currentLabel"
+
+    ArrowPreference(
         title = title,
-        summary = summary,
-        onSelectedIndexChange = { i -> items.getOrNull(i)?.let(onSelected) },
+        summary = displaySummary,
+        onClick = { showPicker = true },
     )
+
+    if (showPicker) {
+        Dialog(onDismissRequest = { showPicker = false }) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp)),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                    Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(10.dp))
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        items.forEach { item ->
+                            RadioButtonPreference(
+                                title = label(item),
+                                selected = item == selected,
+                                onClick = {
+                                    onSelected(item)
+                                    showPicker = false
+                                },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(
+                        text = "取消",
+                        onClick = { showPicker = false },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** 分组卡片 */
@@ -208,7 +247,7 @@ fun StatMetricCard(
     }
 }
 
-/** 纯 Miuix 文本输入弹窗（替代原生 AlertDialog） */
+/** 稳定版 Miuix 文本输入弹窗（使用标准 Compose Dialog + Miuix Card，杜绝 WindowDialog 闪退） */
 @Composable
 fun MiuixInputDialog(
     show: Boolean,
@@ -221,23 +260,27 @@ fun MiuixInputDialog(
 ) {
     if (!show) return
     var text by remember(initial) { mutableStateOf(initial) }
-    WindowDialog(show = true, title = title, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth()) {
-            TextField(value = text, onValueChange = { text = it }, label = placeholder, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
-                Button(
-                    onClick = { onConfirm(text.trim()); onDismiss() },
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    modifier = Modifier.weight(1f),
-                ) { Text(confirmText, color = MiuixTheme.colorScheme.onPrimary) }
+    Dialog(onDismissRequest = onDismiss) {
+        Card(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))) {
+            Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(12.dp))
+                TextField(value = text, onValueChange = { text = it }, label = placeholder, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
+                    Button(
+                        onClick = { onConfirm(text.trim()); onDismiss() },
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        modifier = Modifier.weight(1f),
+                    ) { Text(confirmText, color = MiuixTheme.colorScheme.onPrimary) }
+                }
             }
         }
     }
 }
 
-/** 纯 Miuix 确认弹窗（用于重启、清空记录等危险操作） */
+/** 稳定版 Miuix 确认弹窗（使用标准 Compose Dialog + Miuix Card，杜绝 WindowDialog 闪退） */
 @Composable
 fun MiuixConfirmDialog(
     show: Boolean,
@@ -248,17 +291,21 @@ fun MiuixConfirmDialog(
     onConfirm: () -> Unit,
 ) {
     if (!show) return
-    WindowDialog(show = true, title = title, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth()) {
-            Text(message, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
-                Button(
-                    onClick = { onConfirm(); onDismiss() },
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    modifier = Modifier.weight(1f),
-                ) { Text(confirmText, color = MiuixTheme.colorScheme.onPrimary) }
+    Dialog(onDismissRequest = onDismiss) {
+        Card(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))) {
+            Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Text(message, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
+                    Button(
+                        onClick = { onConfirm(); onDismiss() },
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        modifier = Modifier.weight(1f),
+                    ) { Text(confirmText, color = MiuixTheme.colorScheme.onPrimary) }
+                }
             }
         }
     }

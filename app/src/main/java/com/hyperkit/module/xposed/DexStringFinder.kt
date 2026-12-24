@@ -50,6 +50,7 @@ object DexStringFinder {
             if (s in targets) targetIdx += i
         }
         if (targetIdx.isEmpty()) return emptyList()
+        if (requireAll && targetIdx.size < targets.size) return emptyList()
 
         fun typeName(typeIdx: Int): String {
             val strIdx = u32(typeIdsOff + typeIdx * 4)
@@ -111,7 +112,7 @@ object DexStringFinder {
                         val w = insnWidth(unit, dex, unitPos).coerceAtLeast(1)
                         pc += w
                     }
-                    if (used.isNotEmpty() && (!requireAll || used.size == targetIdx.size)) {
+                    if (used.isNotEmpty() && (!requireAll || used.size == targets.size)) {
                         found += MethodRef(typeName(classIdx), methodName(methodIdx))
                     }
                 }
