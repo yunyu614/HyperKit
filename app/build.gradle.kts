@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.yunyu614.hyperkit"
         minSdk = 27
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.2.7"
+        versionCode = 11
+        versionName = "1.2.8"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -85,6 +85,7 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("io.github.iamr0s:Dhizuku-API:2.5.3")
+    implementation("org.luckypray:dexkit:2.0.2")
 
     testImplementation("junit:junit:4.13.2")
 }
