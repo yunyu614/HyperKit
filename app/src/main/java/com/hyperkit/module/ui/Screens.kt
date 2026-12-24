@@ -780,6 +780,9 @@ fun ThemeCrackScreen(settings: AppSettings, xposedActive: Boolean) {
 @Composable
 fun TakeoverScreen(settings: AppSettings) {
     val st = App.instance.settings
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var installerLocked by remember { mutableStateOf(DefaultInstallerLock.isLocked(ctx)) }
     var showAddPkg by remember { mutableStateOf(false) }
     var showAddUid by remember { mutableStateOf(false) }
 
@@ -813,8 +816,24 @@ fun TakeoverScreen(settings: AppSettings) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             SettingGroup("接管策略") {
-                PreferenceSwitch("强制作为默认安装器", "拦截系统 INSTALL_PACKAGE / CONFIRM_INSTALL 到 HyperKit", settings.xposedForceDefaultInstaller) { v ->
-                    st.update(syncXposed = true) { it[boolKey("xposed_force_default_installer")] = v }
+                PreferenceSwitch(
+                    "接管系统默认安装器（ROOT）",
+                    if (installerLocked) "已锁定为默认安装器" else "通过 ROOT IPackageManager 持久锁定，立即生效",
+                    installerLocked,
+                ) { v ->
+                    scope.launch(Dispatchers.IO) {
+                        val r = if (v) DefaultInstallerLock.lock(ctx) else DefaultInstallerLock.unlock(ctx)
+                        val nowLocked = DefaultInstallerLock.isLocked(ctx)
+                        st.update(syncXposed = true) { it[boolKey("xposed_force_default_installer")] = nowLocked }
+                        withContext(Dispatchers.Main) {
+                            installerLocked = nowLocked
+                            Toast.makeText(
+                                ctx,
+                                if (v && nowLocked) "已接管系统安装器" else if (!v && !nowLocked) "已恢复系统默认安装器" else "操作失败：${r.stderr.ifBlank { r.stdout }.take(100)}",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
                 }
                 PreferenceSwitch("自动批准安装会话", "静默批准配置中开启「自动批准」的作用域应用", settings.xposedAutoApproveSessions) { v ->
                     st.update(syncXposed = true) { it[boolKey("xposed_auto_approve_sessions")] = v }
@@ -956,13 +975,15 @@ fun DangerZoneScreen(settings: AppSettings) {
 }
 
 fun setLauncherAlias(show: Boolean) {
-    val ctx = App.instance
-    val alias = ComponentName(ctx, "com.hyperkit.module.ui.LauncherAlias")
-    ctx.packageManager.setComponentEnabledSetting(
-        alias,
-        if (show) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-        PackageManager.DONT_KILL_APP,
-    )
+    runCatching {
+        val ctx = App.instance
+        val alias = ComponentName(ctx, "com.hyperkit.module.ui.LauncherAlias")
+        ctx.packageManager.setComponentEnabledSetting(
+            alias,
+            if (show) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP,
+        )
+    }
 }
 
 // ---------------- 外观与主题 ----------------
@@ -1144,11 +1165,13 @@ fun BackupScreen() {
         item {
             SettingGroup("JSON 备份") {
                 PreferenceItem("导出全部设置", "导出配置文件、核心破解、主题破解、黑名单与历史") {
-                    exportLauncher.launch("hyperkit-backup.json")
+                    runCatching { exportLauncher.launch("hyperkit-backup.json") }
+                        .onFailure { status = "无法打开系统文件选择器：${it.message}" }
                 }
                 HorizontalDivider()
                 PreferenceItem("从备份文件还原", "导入 JSON 备份并同步至 Xposed 配置") {
-                    importLauncher.launch(arrayOf("application/json", "*/*"))
+                    runCatching { importLauncher.launch(arrayOf("application/json", "*/*")) }
+                        .onFailure { status = "无法打开系统文件选择器：${it.message}" }
                 }
             }
         }

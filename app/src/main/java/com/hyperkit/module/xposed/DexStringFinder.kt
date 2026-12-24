@@ -6,32 +6,38 @@ import java.nio.ByteOrder
 import java.util.zip.ZipFile
 
 /**
- * 轻量 DEX 扫描器：在 APK 的 dex 文件中找出使用了指定字符串常量的方法（类名 + 方法名）。
- * 用于定位混淆后的主题商店大图标授权方法。
+ * 轻量 DEX 扫描器：在 APK（含 split APKs）的 dex 文件中找出使用了指定字符串子串的方法（类名 + 方法名）。
+ * 对齐 DexKit 默认的 MatchType.CONTAINS（子串匹配），精准定位混淆后的鉴权与大图标授权方法。
  */
 object DexStringFinder {
     data class MethodRef(val className: String, val methodName: String)
 
-    fun findMethods(apkPath: String, strings: Set<String>, requireAll: Boolean = false): List<MethodRef> {
+    fun findMethods(apkPath: String, strings: Set<String>, requireAll: Boolean = true): List<MethodRef> =
+        findMethods(listOf(apkPath), strings, requireAll)
+
+    fun findMethods(apkPaths: List<String>, strings: Set<String>, requireAll: Boolean = true): List<MethodRef> {
+        if (strings.isEmpty()) return emptyList()
         val dexFiles = ArrayList<ByteArray>()
-        try {
-            ZipFile(File(apkPath)).use { zip ->
-                var i = 1
-                while (true) {
-                    val name = if (i == 1) "classes.dex" else "classes$i.dex"
-                    val e = zip.getEntry(name) ?: break
-                    dexFiles += zip.getInputStream(e).readBytes()
-                    i++
+        for (apkPath in apkPaths) {
+            try {
+                ZipFile(File(apkPath)).use { zip ->
+                    var i = 1
+                    while (true) {
+                        val name = if (i == 1) "classes.dex" else "classes$i.dex"
+                        val e = zip.getEntry(name) ?: break
+                        dexFiles += zip.getInputStream(e).readBytes()
+                        i++
+                    }
                 }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
-            return emptyList()
         }
-        return dexFiles.flatMap { scanDex(it, strings, requireAll) }
+        return dexFiles.flatMap { scanDex(it, strings, requireAll) }.distinct()
     }
 
     internal fun scanDex(dex: ByteArray, targets: Set<String>, requireAll: Boolean): List<MethodRef> {
-        if (dex.size < 112) return emptyList()
+        if (dex.size < 112 || targets.isEmpty()) return emptyList()
+        val targetList = targets.toList()
         val buf = ByteBuffer.wrap(dex).order(ByteOrder.LITTLE_ENDIAN)
         val stringIdsSize = buf.getInt(56)
         val stringIdsOff = buf.getInt(60)
@@ -42,15 +48,26 @@ object DexStringFinder {
         fun u32(pos: Int) = buf.getInt(pos)
         fun u16(pos: Int) = buf.getShort(pos).toInt() and 0xFFFF
 
-        // 1. 建立目标字符串索引
-        val targetIdx = HashSet<Int>()
+        // 1. 建立 string_id → 命中的目标子串位掩码（支持多目标子串同时命中同一字符串）
+        val strToMask = HashMap<Int, Long>()
+        var allDexMask = 0L
         for (i in 0 until stringIdsSize) {
             val off = u32(stringIdsOff + i * 4)
             val s = readString(dex, off) ?: continue
-            if (s in targets) targetIdx += i
+            var mask = 0L
+            for (tIdx in targetList.indices) {
+                if (s.contains(targetList[tIdx])) {
+                    mask = mask or (1L shl tIdx)
+                }
+            }
+            if (mask != 0L) {
+                strToMask[i] = mask
+                allDexMask = allDexMask or mask
+            }
         }
-        if (targetIdx.isEmpty()) return emptyList()
-        if (requireAll && targetIdx.size < targets.size) return emptyList()
+        if (strToMask.isEmpty()) return emptyList()
+        val fullMask = if (targetList.size >= 63) -1L else (1L shl targetList.size) - 1L
+        if (requireAll && (allDexMask and fullMask) != fullMask) return emptyList()
 
         fun typeName(typeIdx: Int): String {
             val strIdx = u32(typeIdsOff + typeIdx * 4)
@@ -93,7 +110,7 @@ object DexStringFinder {
                     val insnsSize = u32(codeOff + 12)
                     val insnsStart = codeOff + 16
                     if (insnsSize <= 0 || insnsStart + insnsSize * 2 > dex.size) continue
-                    val used = HashSet<Int>()
+                    var usedMask = 0L
                     var pc = 0
                     while (pc < insnsSize) {
                         val unitPos = insnsStart + pc * 2
@@ -102,17 +119,17 @@ object DexStringFinder {
                         when (op) {
                             0x1a -> if (pc + 1 < insnsSize) {
                                 val idx = u16(unitPos + 2)
-                                if (idx in targetIdx) used += idx
+                                strToMask[idx]?.let { usedMask = usedMask or it }
                             }
                             0x1b -> if (pc + 2 < insnsSize) {
                                 val idx = u32(unitPos + 2)
-                                if (idx in targetIdx) used += idx
+                                strToMask[idx]?.let { usedMask = usedMask or it }
                             }
                         }
                         val w = insnWidth(unit, dex, unitPos).coerceAtLeast(1)
                         pc += w
                     }
-                    if (used.isNotEmpty() && (!requireAll || used.size == targets.size)) {
+                    if (usedMask != 0L && (!requireAll || (usedMask and fullMask) == fullMask)) {
                         found += MethodRef(typeName(classIdx), methodName(methodIdx))
                     }
                 }
@@ -126,11 +143,9 @@ object DexStringFinder {
 
     private fun readString(dex: ByteArray, off: Int): String? = try {
         var p = off
-        var shift = 0
         var b: Int
         do {
             b = dex[p++].toInt()
-            shift += 7
         } while (b and 0x80 != 0)
         var end = p
         while (end < dex.size && dex[end].toInt() != 0) end++

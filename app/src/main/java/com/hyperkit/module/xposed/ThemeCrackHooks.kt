@@ -3,6 +3,7 @@ package com.hyperkit.module.xposed
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * HyperOS 主题破解：完整对齐原版 HyperOSTheme 逻辑（主题 / 字体 / 大图标 / 小组件）。
@@ -10,25 +11,26 @@ import java.io.File
  */
 object ThemeCrackHooks {
 
-    // ---------- android（system_server）：主题校验时 DRM 直接放行（线程安全 ThreadLocal） ----------
+    // ---------- android（system_server）：主题校验时 DRM 直接放行（跨线程安全 AtomicInteger） ----------
     fun applySystem(lpparam: LoadPackageParam) {
         val cl = lpparam.classLoader
         safely("ThemeReceiverHook") {
             val receiver = findClassOrNull("miui.drm.ThemeReceiver", cl) ?: return@safely
             val drm = findClassOrNull("miui.drm.DrmManager", cl) ?: return@safely
-            val success = drm.classes.firstOrNull { it.simpleName == "DrmResult" }
-                ?.enumConstants?.firstOrNull { it.toString().contains("SUCCESS") }
+            val drmResultClass = findClassOrNull("miui.drm.DrmManager\$DrmResult", cl)
+                ?: drm.declaredClasses.firstOrNull { it.simpleName == "DrmResult" }
+            val success = drmResultClass?.enumConstants?.firstOrNull { it.toString().contains("SUCCESS") } ?: return@safely
 
-            val inValidateTheme = ThreadLocal<Boolean>()
+            val validateDepth = AtomicInteger(0)
             hookAll(receiver, "validateTheme", before = true) {
-                if (HookPrefs.tcEnabled && HookPrefs.tcSystemDrm) inValidateTheme.set(true)
+                if (HookPrefs.tcEnabled && HookPrefs.tcSystemDrm) validateDepth.incrementAndGet()
             }
             hookAll(receiver, "validateTheme", before = false) {
-                inValidateTheme.remove()
+                validateDepth.updateAndGet { cur -> if (cur > 0) cur - 1 else 0 }
             }
             drm.declaredMethods.filter { it.name == "isLegal" }.forEach { m ->
                 hook(m, { param ->
-                    if (inValidateTheme.get() == true && HookPrefs.tcEnabled && HookPrefs.tcSystemDrm && success != null) {
+                    if (validateDepth.get() > 0 && HookPrefs.tcEnabled && HookPrefs.tcSystemDrm) {
                         param.result = success
                     }
                 }, before = true)
@@ -40,7 +42,10 @@ object ThemeCrackHooks {
     fun applyThemeStore(lpparam: LoadPackageParam) {
         if (!HookPrefs.tcEnabled || !HookPrefs.tcThemeStore) return
         val cl = lpparam.classLoader
-        val apkPath = lpparam.appInfo?.sourceDir
+        val apkPaths = buildList {
+            lpparam.appInfo?.sourceDir?.let { add(it) }
+            lpparam.appInfo?.splitSourceDirs?.forEach { add(it) }
+        }
         safely("ThemeStoreHooks") {
             // 1. OnlineResourceDetail.toResource：标记 bought = true（对齐原版 afterHook）
             findClassOrNull("com.android.thememanager.detail.theme.model.OnlineResourceDetail", cl)
@@ -72,38 +77,43 @@ object ThemeCrackHooks {
                 }
             }
 
-            // 4. 关键：通过 DEX 字符串精确查找 ThemeManager 内部的 "check rights isLegal:" 鉴权方法并返回 DRM_SUCCESS（字体/主题应用核心）
+            // 4. 关键：通过 DEX 子串匹配（对齐 DexKit MatchType.CONTAINS）定位 "check rights isLegal:" 鉴权方法
             val drm = findClassOrNull("miui.drm.DrmManager", cl)
-            val success = drm?.classes?.firstOrNull { it.simpleName == "DrmResult" }
-                ?.enumConstants?.firstOrNull { it.toString().contains("SUCCESS") }
+            val drmResultClass = findClassOrNull("miui.drm.DrmManager\$DrmResult", cl)
+                ?: drm?.declaredClasses?.firstOrNull { it.simpleName == "DrmResult" }
+            val success = drmResultClass?.enumConstants?.firstOrNull { it.toString().contains("SUCCESS") }
 
-            if (success != null && apkPath != null) {
+            if (success != null && apkPaths.isNotEmpty()) {
                 var drmRefs = DexStringFinder.findMethods(
-                    apkPath,
+                    apkPaths,
                     setOf("theme", "ThemeManagerTag", "/system", "check rights isLegal:"),
                     requireAll = true,
                 )
                 if (drmRefs.isEmpty()) {
                     drmRefs = DexStringFinder.findMethods(
-                        apkPath,
+                        apkPaths,
                         setOf("check rights isLegal:"),
                         requireAll = true,
                     )
                 }
+                var hookedDrm = 0
                 drmRefs.forEach { ref ->
                     val cls = findClassOrNull(ref.className, cl) ?: return@forEach
-                    cls.declaredMethods.filter { it.name == ref.methodName }.forEach { m ->
-                        hook(m, { param ->
-                            if (HookPrefs.tcEnabled && HookPrefs.tcThemeStore) {
-                                param.result = success
-                            }
-                        }, before = false)
-                    }
+                    cls.declaredMethods
+                        .filter { it.name == ref.methodName && (it.returnType == drmResultClass || it.returnType == Object::class.java) }
+                        .forEach { m ->
+                            hook(m, { param ->
+                                if (HookPrefs.tcEnabled && HookPrefs.tcThemeStore) {
+                                    param.result = success
+                                }
+                            }, before = false)
+                            hookedDrm++
+                        }
                 }
-                XLog.i("ThemeStore DrmResult hooked ${drmRefs.size} method(s)")
+                XLog.i("ThemeStore DrmResult refs=${drmRefs.size} hooked=$hookedDrm")
             }
 
-            // 兜底：DrmManager.isLegal 也返回 DRM_SUCCESS
+            // 兜底：DrmManager.isLegal 也直接返回 DRM_SUCCESS
             drm?.declaredMethods?.filter { it.name == "isLegal" }?.forEach { m ->
                 if (success != null) {
                     hook(m, { param ->
@@ -112,10 +122,10 @@ object ThemeCrackHooks {
                 }
             }
 
-            // 5. 大图标授权：精确匹配（requireAll = true，避免误 Hook 主题/字体应用流程）
-            if (HookPrefs.tcLargeIcon && apkPath != null) {
+            // 5. 大图标授权：精确子串全匹配（requireAll = true）
+            if (HookPrefs.tcLargeIcon && apkPaths.isNotEmpty()) {
                 val refs = DexStringFinder.findMethods(
-                    apkPath,
+                    apkPaths,
                     setOf(
                         "apply failed",
                         "/data/system/theme/large_icons/",

@@ -12,9 +12,11 @@ import com.hyperkit.module.install.InstallController
 import com.hyperkit.module.privileged.ApkAnalyser
 import com.hyperkit.module.privileged.PrivilegedInstaller
 import com.hyperkit.module.privileged.SignatureComparison
+import com.hyperkit.module.xposed.DexStringFinder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -118,5 +120,20 @@ class HyperKitUnitTest {
         assertNotNull(SettingsStore.validateBackup(BackupEnvelope(formatVersion = 2)))
         assertNotNull(SettingsStore.validateBackup(BackupEnvelope()))
         assertNull(SettingsStore.validateBackup(BackupEnvelope(profiles = listOf(Profile(id = 0)))))
+    }
+
+    @Test
+    fun dexStringFinder_findsRealMethodBySubstringInCompiledApk() {
+        val apk = File("/root/workspace/output/HyperKit-v1.2.6-debug.apk")
+        if (!apk.exists()) return
+        val refs = DexStringFinder.findMethods(
+            apk.absolutePath,
+            setOf("theme", "ThemeManager", "/system", "check rights"),
+            requireAll = true,
+        )
+        assertTrue(
+            "Expected ThemeCrackHooks.applyThemeStore in $refs",
+            refs.any { it.className.endsWith("ThemeCrackHooks") && it.methodName == "applyThemeStore" },
+        )
     }
 }
