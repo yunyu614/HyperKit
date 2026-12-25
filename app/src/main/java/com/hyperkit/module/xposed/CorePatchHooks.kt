@@ -19,6 +19,8 @@ object CorePatchHooks {
         safely("ApkSignatureVerifierHook") { hookApkSignatureVerifier() }
         safely("ApkSigningBlockUtilsHook") { hookApkSigningBlockUtils() }
         safely("SigningDetailsHook") { hookSigningDetails() }
+        safely("PackageManagerServiceUtilsHook") { hookPackageManagerServiceUtils() }
+        safely("ReconcilePackageUtilsHook") { hookReconcilePackageUtils() }
         safely("StrictJarVerifierHook") { hookStrictJarVerifier() }
         safely("ScanPackageUtilsHook") { hookScanPackageUtils() }
         safely("KeySetManagerServiceHook") { hookKeySetManagerService() }
@@ -243,6 +245,44 @@ object CorePatchHooks {
             it.className.startsWith("android.util.apk.ApkSigningBlockUtils")
     }
 
+    // ---------- 3b. PackageManagerServiceUtils：verifySignatures + deoptimize（防止 Android 13-17 ART 内联 checkCapability） ----------
+    private fun hookPackageManagerServiceUtils() {
+        val cls = findClassOrNull("com.android.server.pm.PackageManagerServiceUtils", cl) ?: return
+        val boolType = Boolean::class.javaPrimitiveType!!
+        cls.declaredMethods.filter { it.name == "verifySignatures" && it.returnType == boolType }.forEach { m ->
+            val ok = deoptimize(m)
+            XLog.i("verifySignatures deoptimize=$ok")
+            hook(m, { param ->
+                if (HookPrefs.cpBypassVerification) {
+                    param.result = false
+                }
+            }, before = true)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            cls.declaredMethods.filter { it.name == "canJoinSharedUserId" }.forEach { m ->
+                deoptimize(m)
+            }
+        }
+    }
+
+    // ---------- 3c. ReconcilePackageUtils：reconcilePackages deoptimize ----------
+    private fun hookReconcilePackageUtils() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val cls = findClassOrNull("com.android.server.pm.ReconcilePackageUtils", cl) ?: return
+        cls.declaredMethods.filter { it.name == "reconcilePackages" }.forEach { m ->
+            val ok = deoptimize(m)
+            XLog.i("reconcilePackages deoptimize=$ok")
+        }
+        if (HookPrefs.cpBypassDigest && HookPrefs.cpBypassSharedUser) {
+            runCatching {
+                cls.declaredFields.firstOrNull { it.name == "ALLOW_NON_PRELOADS_SYSTEM_SHAREDUIDS" }?.apply {
+                    isAccessible = true
+                    setBoolean(null, true)
+                }
+            }
+        }
+    }
+
     // ---------- 4. StrictJarVerifier（JAR 签名） ----------
     private fun hookStrictJarVerifier() {
         val cls = findClassOrNull("android.util.jar.StrictJarVerifier", cl) ?: return
@@ -456,6 +496,7 @@ object CorePatchHooks {
         val session = findClassOrNull("com.android.server.pm.PackageInstallerSession", cl) ?: return
         val m = session.declaredMethods.firstOrNull { it.name == "startDeveloperVerificationSession" }
         if (m != null) {
+            deoptimize(m)
             hook(m, { param -> if (HookPrefs.cpDisableDeveloperVerification) param.result = null }, before = true)
         }
     }

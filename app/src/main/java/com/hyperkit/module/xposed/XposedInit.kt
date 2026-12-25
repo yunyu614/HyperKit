@@ -185,6 +185,27 @@ fun findClassOrNull(name: String, cl: ClassLoader): Class<*>? = try {
     null
 }
 
+private val deoptimizeMethodHandle: java.lang.reflect.Method? by lazy {
+    try {
+        XposedBridge::class.java.getDeclaredMethod("deoptimizeMethod", Member::class.java).apply { isAccessible = true }
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+/** 调用 LSPosed 的 XposedBridge.deoptimizeMethod，防止 ART 内联导致被 Hook 的签名/校验方法失效 */
+fun deoptimize(method: Member?): Boolean {
+    if (method == null) return false
+    return try {
+        val m = deoptimizeMethodHandle ?: return false
+        m.invoke(null, method)
+        true
+    } catch (t: Throwable) {
+        XLog.e("deoptimize failed: ${method.name}", t)
+        false
+    }
+}
+
 inline fun safely(tag: String, body: () -> Unit) {
     try {
         body()

@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.yunyu614.hyperkit"
         minSdk = 27
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.2.8"
+        versionCode = 12
+        versionName = "1.2.9"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
