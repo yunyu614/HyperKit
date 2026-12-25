@@ -4,6 +4,8 @@
 
 ---
 
+> 当前最新版：**v1.2.8**，下载见 [Releases](https://github.com/yunyu614/HyperKit/releases/latest)。下方 v1.1.0 章节为历史重构说明。
+
 ## 核心功能
 
 | 模块 | 功能覆盖 | 实现位置 |
@@ -14,7 +16,7 @@
 
 ---
 
-## v1.1.0 重构与修复亮点
+## v1.1.0 重构与修复亮点（历史版本说明，当前最新版 v1.2.8）
 
 - **品牌升级**：更名为 **HyperKit**（包名 `com.hyperkit.module`）。
 - **全新 Miuix 四标签页 UI**：
